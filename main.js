@@ -198,19 +198,22 @@ for (let i = 0; i < 180; i++) {
   }
 }
 
-// ÁRBOLES DECORATIVOS
+// VEGETACIÓN DECORATIVA DISTRIBUIDA ALREDEDOR DEL TRAZADO.
 const treeMaterial = new THREE.MeshStandardMaterial({ color: 0x245c35, roughness: 1 });
 const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x65452d });
 for (let i = 0; i < 45; i++) {
-  const angle = (i / 45) * Math.PI * 2;
-  const x = Math.cos(angle) * (rx + 19);
-  const z = Math.sin(angle) * (rz + 17);
-
+  const t = (i / 45 + 0.013) % 1;
+  const point = curve.getPointAt(t);
+  const tangent = curve.getTangentAt(t);
+  const side = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+  const sign = i % 2 === 0 ? 1 : -1;
+  const offset = 14 + (i % 3) * 2;
+  const x = point.x + side.x * sign * offset;
+  const z = point.z + side.z * sign * offset;
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 1.5, 7), trunkMaterial);
   trunk.position.set(x, 0.75, z);
   trunk.castShadow = true;
   scene.add(trunk);
-
   const crown = new THREE.Mesh(new THREE.ConeGeometry(1.55, 3.7, 7), treeMaterial);
   crown.position.set(x, 3, z);
   crown.castShadow = true;
