@@ -64,9 +64,10 @@ const pcssShaderHelpers = `
   }
 
   float pcssShadow(sampler2D shadowMap, vec4 shadowCoord, vec2 shadowMapSize) {
-    vec2 uv = shadowCoord.xy / shadowCoord.w;
-    float receiverDepth = shadowCoord.z / shadowCoord.w;
+    vec2 uv = shadowCoord.xy;
+    float receiverDepth = shadowCoord.z;
     vec2 texel = 1.0 / shadowMapSize;
+    uv = clamp(uv, texel, vec2(1.0) - texel);
     float blockerSum = 0.0;
     float blockerCount = 0.0;
     const float SEARCH_RADIUS = 5.0;
