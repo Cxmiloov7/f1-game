@@ -70,6 +70,108 @@ const asphaltTexture = crearTexturaRuido({ base: [43, 46, 50], variacion: 32, se
 asphaltTexture.repeat.set(1, 9);
 const grassTexture = crearTexturaRuido({ base: [65, 112, 65], variacion: 48, semillas: 1947, escala: 1.8 });
 grassTexture.repeat.set(18, 18);
+// NORMAL MAPS PROCEDURALES: relieve de fachadas y roca sin imágenes externas.
+function crearNormalMapProcedural(tipo = 'fachada', size = 256) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#8080ff';
+  ctx.fillRect(0, 0, size, size);
+
+  // Height map: juntas, ladrillos y huecos de ventanas según el material.
+  const heightCanvas = document.createElement('canvas');
+  heightCanvas.width = size;
+  heightCanvas.height = size;
+  const hctx = heightCanvas.getContext('2d');
+  hctx.fillStyle = '#808080';
+  hctx.fillRect(0, 0, size, size);
+
+  if (tipo === 'fachada') {
+    hctx.fillStyle = '#a0a0a0';
+    for (let y = 8; y < size; y += 42) {
+      for (let x = 8; x < size; x += 54) {
+        hctx.fillRect(x, y, 34, 25);
+        hctx.fillStyle = '#454545';
+        hctx.fillRect(x + 3, y + 3, 28, 19);
+        hctx.fillStyle = '#a0a0a0';
+      }
+    }
+    hctx.strokeStyle = '#555555';
+    hctx.lineWidth = 3;
+    for (let y = 0; y < size; y += 42) {
+      hctx.beginPath(); hctx.moveTo(0, y); hctx.lineTo(size, y); hctx.stroke();
+    }
+  } else {
+    let seed = 731;
+    const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const image = hctx.getImageData(0, 0, size, size);
+    for (let i = 0; i < image.data.length; i += 4) {
+      const v = 90 + Math.floor(rand() * 75);
+      image.data[i] = v; image.data[i + 1] = v; image.data[i + 2] = v; image.data[i + 3] = 255;
+    }
+    hctx.putImageData(image, 0, 0);
+    for (let i = 0; i < 180; i++) {
+      hctx.fillStyle = rand() > 0.5 ? '#555555' : '#b0b0b0';
+      hctx.beginPath();
+      hctx.ellipse(rand() * size, rand() * size, 3 + rand() * 15, 2 + rand() * 8, rand() * 3, 0, Math.PI * 2);
+      hctx.fill();
+    }
+  }
+
+  const height = hctx.getImageData(0, 0, size, size).data;
+  const output = ctx.createImageData(size, size);
+  const strength = tipo === 'fachada' ? 2.1 : 3.8;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const left = height[(y * size + Math.max(0, x - 1)) * 4] / 255;
+      const right = height[(y * size + Math.min(size - 1, x + 1)) * 4] / 255;
+      const up = height[(Math.max(0, y - 1) * size + x) * 4] / 255;
+      const down = height[(Math.min(size - 1, y + 1) * size + x) * 4] / 255;
+      const nx = (left - right) * strength;
+      const ny = (up - down) * strength;
+      const nz = 1;
+      const length = Math.hypot(nx, ny, nz);
+      const i = (y * size + x) * 4;
+      output.data[i] = (nx / length * 0.5 + 0.5) * 255;
+      output.data[i + 1] = (ny / length * 0.5 + 0.5) * 255;
+      output.data[i + 2] = (nz / length * 0.5 + 0.5) * 255;
+      output.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(output, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+  return texture;
+}
+function crearTexturaFachada() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#d7c6a9'; ctx.fillRect(0, 0, 256, 256);
+  for (let y = 10; y < 256; y += 42) {
+    for (let x = 10; x < 256; x += 54) {
+      ctx.fillStyle = '#5d7180'; ctx.fillRect(x, y, 34, 25);
+      ctx.fillStyle = '#b9d0d8'; ctx.fillRect(x + 3, y + 3, 28, 19);
+      ctx.fillStyle = '#e8dcc8'; ctx.fillRect(x + 15, y + 3, 3, 19);
+      ctx.fillRect(x + 3, y + 12, 28, 3);
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(1, 2);
+  return texture;
+}
+const facadeColorTexture = crearTexturaFachada();
+const facadeNormalTexture = crearNormalMapProcedural('fachada');
+const rockNormalTexture = crearNormalMapProcedural('roca');
+const rockColorTexture = crearTexturaRuido({ base: [105, 99, 91], variacion: 65, semillas: 904, escala: 2 });
+rockColorTexture.repeat.set(3, 2);
+
 // TERRENO
 const ground = new THREE.Mesh(
   new THREE.PlaneGeometry(500, 500),
@@ -99,7 +201,17 @@ const monacoControlPoints = [
   [-30, 0, 15], [-25, 0, 17], [-22, 0, 14], [-20, 0, 10],
   [-16, 0, 8], [-12, 0, 10], [-10, 0, 14], [-12, 0, 19],
   [-18, 0, 22], [-27, 0, 23], [-35, 0, 25], [-42, 0, 27]
-].map(([x, y, z]) => new THREE.Vector3(x, y, z));
+];
+const monacoElevations = [
+  0, 0.1, 0.25, 0.45, 0.7, 1.0, 1.35, 1.55, 1.35, 1.05,
+  0.75, 0.45, 0.25, 0.1, 0, 0, 0.05, 0.2, 0.45, 0.7,
+  0.85, 0.7, 0.4, 0.15, 0, 0.1, 0.35, 0.65, 0.9, 1.0,
+  0.8, 0.55, 0.3, 0.2, 0.35, 0.6, 0.85, 0.7, 0.4, 0.15
+];
+const monacoControlPoints3D = monacoControlPoints.map((point, index) =>
+  new THREE.Vector3(point.x, monacoElevations[index] || 0, point.z)
+);
+monacoControlPoints.splice(0, monacoControlPoints.length, ...monacoControlPoints3D);
 const curve = new THREE.CatmullRomCurve3(monacoControlPoints, true, 'centripetal');
 curve.arcLengthDivisions = 1200;
 curve.updateArcLengths();
@@ -148,7 +260,7 @@ for (let i = 0; i < 190; i += 3) {
   const point = curve.getPointAt(t);
   const tangent = curve.getTangentAt(t);
   const dash = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.025, 0.9), dashMaterial);
-  dash.position.set(point.x, 0.065, point.z);
+  dash.position.set(point.x, point.y + 0.065, point.z);
   dash.rotation.y = Math.atan2(tangent.x, tangent.z);
   trackGroup.add(dash);
 }
@@ -198,6 +310,84 @@ for (let i = 0; i < 180; i++) {
   }
 }
 
+// EDIFICIOS MONTECARLO: fachadas con color map y normal map real.
+const buildingMaterial = new THREE.MeshStandardMaterial({
+  color: 0xffffff,
+  map: facadeColorTexture,
+  normalMap: facadeNormalTexture,
+  normalScale: new THREE.Vector2(0.85, 0.85),
+  roughness: 0.88,
+  metalness: 0.02
+});
+const buildingRoofMaterial = new THREE.MeshStandardMaterial({ color: 0x8b5147, roughness: 0.9 });
+const buildingPositions = [
+  { t: 0.08, side: -1, w: 5.8, h: 8.5, d: 4.2 },
+  { t: 0.13, side: 1, w: 6.8, h: 11, d: 4.5 },
+  { t: 0.20, side: -1, w: 5.2, h: 7.5, d: 4.0 },
+  { t: 0.29, side: 1, w: 7.2, h: 10, d: 5.0 },
+  { t: 0.39, side: -1, w: 6.0, h: 9, d: 4.5 },
+  { t: 0.48, side: 1, w: 5.5, h: 7.2, d: 4.2 },
+  { t: 0.59, side: -1, w: 7.0, h: 12, d: 4.8 },
+  { t: 0.70, side: 1, w: 6.0, h: 8.5, d: 4.5 },
+  { t: 0.80, side: -1, w: 5.5, h: 7.8, d: 4.0 },
+  { t: 0.91, side: 1, w: 6.5, h: 9.5, d: 4.5 }
+];
+for (const spec of buildingPositions) {
+  const point = curve.getPointAt(spec.t);
+  const tangent = curve.getTangentAt(spec.t).normalize();
+  const side = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+  const position = point.clone().addScaledVector(side, spec.side * 15.5);
+  const building = new THREE.Mesh(
+    new THREE.BoxGeometry(spec.w, spec.h, spec.d, 1, 1, 1),
+    buildingMaterial
+  );
+  building.position.set(position.x, point.y + spec.h * 0.5, position.z);
+  building.rotation.y = Math.atan2(tangent.x, tangent.z);
+  building.castShadow = true;
+  building.receiveShadow = true;
+  scene.add(building);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(spec.w + 0.25, 0.35, spec.d + 0.25), buildingRoofMaterial);
+  roof.position.set(position.x, point.y + spec.h + 0.15, position.z);
+  roof.rotation.y = building.rotation.y;
+  roof.castShadow = true;
+  scene.add(roof);
+}
+
+// TALUDES Y MUROS DE ROCA: caras verticales junto a los tramos elevados.
+const rockMaterial = new THREE.MeshStandardMaterial({
+  color: 0xffffff,
+  map: rockColorTexture,
+  normalMap: rockNormalTexture,
+  normalScale: new THREE.Vector2(1.25, 1.25),
+  roughness: 1,
+  side: THREE.DoubleSide
+});
+function crearTalud(curvePath, t, sign, height = 5.5) {
+  const point = curvePath.getPointAt(t);
+  const tangent = curvePath.getTangentAt(t).normalize();
+  const side = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+  const top = point.clone().addScaledVector(side, sign * 9.0);
+  const bottom = point.clone().addScaledVector(side, sign * 11.5);
+  const geometry = new THREE.BufferGeometry();
+  const vertices = [
+    top.x, point.y + 0.2, top.z,
+    bottom.x, point.y - height, bottom.z,
+    top.x + tangent.x * 1.4, point.y + 0.2, top.z + tangent.z * 1.4,
+    bottom.x + tangent.x * 1.4, point.y - height, bottom.z + tangent.z * 1.4
+  ];
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 1, 1, 0], 2));
+  geometry.setIndex([0, 1, 2, 2, 1, 3]);
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, rockMaterial);
+  mesh.receiveShadow = true;
+  mesh.castShadow = true;
+  scene.add(mesh);
+}
+for (const t of [0.12, 0.17, 0.24, 0.31, 0.37, 0.44, 0.53, 0.63, 0.74, 0.86]) {
+  crearTalud(curve, t, t % 0.24 < 0.12 ? 1 : -1, 4.5 + (Math.floor(t * 100) % 3));
+}
+
 // VEGETACIÓN DECORATIVA DISTRIBUIDA ALREDEDOR DEL TRAZADO.
 const treeMaterial = new THREE.MeshStandardMaterial({ color: 0x245c35, roughness: 1 });
 const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x65452d });
@@ -211,11 +401,11 @@ for (let i = 0; i < 45; i++) {
   const x = point.x + side.x * sign * offset;
   const z = point.z + side.z * sign * offset;
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 1.5, 7), trunkMaterial);
-  trunk.position.set(x, 0.75, z);
+  trunk.position.set(x, point.y + 0.75, z);
   trunk.castShadow = true;
   scene.add(trunk);
   const crown = new THREE.Mesh(new THREE.ConeGeometry(1.55, 3.7, 7), treeMaterial);
-  crown.position.set(x, 3, z);
+  crown.position.set(x, point.y + 3, z);
   crown.castShadow = true;
   scene.add(crown);
 }
@@ -295,7 +485,7 @@ window.addEventListener('blur', () => {
 function resetCar() {
   const point = curve.getPointAt(0.015);
   const tangent = curve.getTangentAt(0.015);
-  car.position.set(point.x, 0, point.z);
+  car.position.set(point.x, point.y, point.z);
   state.yaw = Math.atan2(-tangent.x, -tangent.z);
   state.speed = 0;
   state.steer = 0;
@@ -304,7 +494,7 @@ function resetCar() {
     rival.progreso = 0.015 + (indice + 1) * (14 / curve.getLength());
     const punto = curve.getPointAt(rival.progreso % 1);
     const tangente = curve.getTangentAt(rival.progreso % 1);
-    rival.auto.position.set(punto.x, 0, punto.z);
+    rival.auto.position.set(punto.x, punto.y, punto.z);
     rival.auto.rotation.y = Math.atan2(-tangente.x, -tangente.z);
   });
 }
@@ -376,7 +566,7 @@ function update(dt) {
     rival.progreso = (rival.progreso + (rival.velocidad * rival.variacion * dt) / curve.getLength()) % 1;
     const punto = curve.getPointAt(rival.progreso);
     const tangente = curve.getTangentAt(rival.progreso);
-    rival.auto.position.set(punto.x, 0, punto.z);
+    rival.auto.position.set(punto.x, punto.y, punto.z);
     rival.auto.rotation.y = Math.atan2(-tangente.x, -tangente.z);
     for (const wheel of [...rival.auto.userData.ruedasDelanteras, ...rival.auto.userData.ruedasTraseras]) {
       wheel.userData.neumatico.rotation.x -= rival.velocidad * rival.variacion * dt / rival.auto.userData.radioRueda;
