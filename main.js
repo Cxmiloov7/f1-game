@@ -29,10 +29,51 @@ sun.shadow.camera.top = 90;
 sun.shadow.camera.bottom = -90;
 scene.add(sun);
 
+// TEXTURAS PROCEDURALES: ruido determinista para asfalto y césped.
+function crearTexturaRuido({ base, variacion, semillas = 18000, escala = 1 }) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  const image = ctx.createImageData(canvas.width, canvas.height);
+  let seed = semillas;
+  const random = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let y = 0; y < canvas.height; y++) {
+    for (let x = 0; x < canvas.width; x++) {
+      const i = (y * canvas.width + x) * 4;
+      const n = (random() - 0.5) * variacion;
+      image.data[i] = Math.max(0, Math.min(255, base[0] + n));
+      image.data[i + 1] = Math.max(0, Math.min(255, base[1] + n));
+      image.data[i + 2] = Math.max(0, Math.min(255, base[2] + n));
+      image.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  // Motas y manchas suaves para romper el aspecto plano.
+  for (let i = 0; i < 1500; i++) {
+    const alpha = 0.025 + random() * 0.09;
+    ctx.fillStyle = random() > 0.5 ? 'rgba(255,255,255,' + alpha + ')' : 'rgba(0,0,0,' + alpha + ')';
+    const size = escala * (0.4 + random() * 2.2);
+    ctx.fillRect(random() * 512, random() * 512, size, size);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+  return texture;
+}
+const asphaltTexture = crearTexturaRuido({ base: [43, 46, 50], variacion: 32, semillas: 821, escala: 1.1 });
+asphaltTexture.repeat.set(1, 9);
+const grassTexture = crearTexturaRuido({ base: [65, 112, 65], variacion: 48, semillas: 1947, escala: 1.8 });
+grassTexture.repeat.set(18, 18);
 // TERRENO
 const ground = new THREE.Mesh(
   new THREE.PlaneGeometry(500, 500),
-  new THREE.MeshStandardMaterial({ color: 0x47734a, roughness: 1 })
+  new THREE.MeshStandardMaterial({ color: 0xffffff, map: grassTexture, roughness: 1 })
 );
 ground.rotation.x = -Math.PI / 2;
 ground.position.y = -0.08;
@@ -54,6 +95,7 @@ const curve = new THREE.CatmullRomCurve3(points, true, 'catmullrom', 0.12);
 
 function makeRibbon(width, y, material) {
   const vertices = [];
+  const uvs = [];
   const indices = [];
   const samples = 240;
 
@@ -65,6 +107,7 @@ function makeRibbon(width, y, material) {
     const a = point.clone().addScaledVector(side, width / 2);
     const b = point.clone().addScaledVector(side, -width / 2);
     vertices.push(a.x, y, a.z, b.x, y, b.z);
+    uvs.push(t * 18, 0, t * 18, 1);
 
     const n = i * 2;
     const next = ((i + 1) % samples) * 2;
@@ -73,6 +116,7 @@ function makeRibbon(width, y, material) {
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
 
@@ -86,7 +130,7 @@ makeRibbon(16.2, 0.02, new THREE.MeshStandardMaterial({
   color: 0xd8dce0, roughness: 1, side: THREE.DoubleSide
 }));
 makeRibbon(15, 0.035, new THREE.MeshStandardMaterial({
-  color: 0x252a31, roughness: 0.92, side: THREE.DoubleSide
+  color: 0xffffff, map: asphaltTexture, roughness: 0.96, side: THREE.DoubleSide
 }));
 
 const dashMaterial = new THREE.MeshBasicMaterial({ color: 0xe8e8df });
@@ -189,7 +233,8 @@ document.querySelector('#startRace').addEventListener('click', () => {
   status.textContent = 'PILOTO ' + selectedDriver + ' · ' + selectedCircuit.toUpperCase();
   menu.style.display = 'none';
 });
-\nconst state = { speed: 0, yaw: 0, steer: 0, turbo: 100 };
+
+const state = { speed: 0, yaw: 0, steer: 0, turbo: 100 };
 const keys = Object.create(null);
 const speedElement = document.querySelector('#speed');
 const gearElement = document.querySelector('#gear');
