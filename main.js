@@ -4,6 +4,7 @@ import { createMonacoTrack } from './monacoTrack.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 // ESCENA
 const scene = new THREE.Scene();
@@ -19,6 +20,12 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
+// Entorno de iluminación para reflejos PBR en pintura, metal y cristal.
+const pmremGenerator = new THREE.PMREMGenerator(renderer);
+const pbrEnvironment = new RoomEnvironment();
+scene.environment = pmremGenerator.fromScene(pbrEnvironment, 0.04).texture;
+pbrEnvironment.dispose();
+pmremGenerator.dispose();
 document.body.appendChild(renderer.domElement);
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
