@@ -212,7 +212,7 @@ function crearTerrenoConErosion(size = 129, droplets = 18000, maxSteps = 38) {
     let z = 1 + random() * (size - 3);
     let dirX = 0, dirZ = 0;
     let speed = 1, water = 1;
-    const sediment = 0;
+    let sediment = 0;
     for (let step = 0; step < maxSteps; step++) {
       const oldX = x, oldZ = z;
       const h = sampleHeight(x, z);
@@ -234,11 +234,13 @@ function crearTerrenoConErosion(size = 129, droplets = 18000, maxSteps = 38) {
         const amount = delta > 0 ? Math.min(delta, 0.018) : (sediment - capacity) * 0.18;
         const px = Math.round(oldX), pz = Math.round(oldZ);
         heights[idx(px, pz)] += amount;
+        sediment = Math.max(0, sediment - amount);
       } else {
         // Arranque y transporte de partículas del suelo.
         const amount = Math.min((capacity - sediment) * 0.16, 0.025);
         const px = Math.round(oldX), pz = Math.round(oldZ);
         heights[idx(px, pz)] = Math.max(0.015, heights[idx(px, pz)] - amount);
+        sediment += amount;
       }
       speed = Math.sqrt(Math.max(0.1, speed * speed + delta * 4.0));
       water *= 0.965;
