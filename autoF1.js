@@ -94,15 +94,81 @@ export function crearAutoF1(escuderiaId = 'ferrari') {
   const auto = new THREE.Group();
   auto.name = `monoplaza_${escuderias[key] ? key : 'ferrari'}`;
 
-  const paint = new THREE.MeshPhysicalMaterial({ color: cfg.principal, metalness: cfg.mate ? 0.18 : 0.62, roughness: cfg.mate ? 0.72 : 0.24, clearcoat: cfg.mate ? 0.12 : 0.9, clearcoatRoughness: cfg.mate ? 0.48 : 0.16, envMapIntensity: 1.25 });
+  // DETAIL MAPS PROCEDURALES: microtextura para pintura, carbono y caucho.
+  function crearMapasDetalle(seed = 731, size = 256) {
+    const heightCanvas = document.createElement('canvas');
+    heightCanvas.width = heightCanvas.height = size;
+    const hctx = heightCanvas.getContext('2d', { willReadFrequently: true });
+    const heightData = hctx.createImageData(size, size);
+    let state = seed >>> 0;
+    const random = () => {
+      state = (state * 1664525 + 1013904223) >>> 0;
+      return state / 4294967296;
+    };
+    for (let i = 0; i < heightData.data.length; i += 4) {
+      const value = 112 + Math.floor(random() * 32);
+      heightData.data[i] = heightData.data[i + 1] = heightData.data[i + 2] = value;
+      heightData.data[i + 3] = 255;
+    }
+    hctx.putImageData(heightData, 0, 0);
+    const source = hctx.getImageData(0, 0, size, size).data;
+    const normalCanvas = document.createElement('canvas');
+    normalCanvas.width = normalCanvas.height = size;
+    const nctx = normalCanvas.getContext('2d');
+    const normal = nctx.createImageData(size, size);
+    const roughCanvas = document.createElement('canvas');
+    roughCanvas.width = roughCanvas.height = size;
+    const rctx = roughCanvas.getContext('2d');
+    const rough = rctx.createImageData(size, size);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const i = (y * size + x) * 4;
+        const left = source[(y * size + Math.max(0, x - 1)) * 4] / 255;
+        const right = source[(y * size + Math.min(size - 1, x + 1)) * 4] / 255;
+        const up = source[(Math.max(0, y - 1) * size + x) * 4] / 255;
+        const down = source[(Math.min(size - 1, y + 1) * size + x) * 4] / 255;
+        const nx = (left - right) * 2.4;
+        const ny = (up - down) * 2.4;
+        const length = Math.hypot(nx, ny, 1);
+        normal.data[i] = (nx / length * 0.5 + 0.5) * 255;
+        normal.data[i + 1] = (ny / length * 0.5 + 0.5) * 255;
+        normal.data[i + 2] = (1 / length * 0.5 + 0.5) * 255;
+        normal.data[i + 3] = 255;
+        const rv = 155 + Math.floor(random() * 75);
+        rough.data[i] = rough.data[i + 1] = rough.data[i + 2] = rv;
+        rough.data[i + 3] = 255;
+      }
+    }
+    nctx.putImageData(normal, 0, 0);
+    rctx.putImageData(rough, 0, 0);
+    const normalMap = new THREE.CanvasTexture(normalCanvas);
+    const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+    for (const texture of [normalMap, roughnessMap]) {
+      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+      texture.colorSpace = THREE.NoColorSpace;
+      texture.anisotropy = 8;
+    }
+    return { normalMap, roughnessMap };
+  }
+  const carDetailMaps = crearMapasDetalle(2026);
+  const paintNormal = carDetailMaps.normalMap.clone();
+  const paintRoughness = carDetailMaps.roughnessMap.clone();
+  const carbonNormal = carDetailMaps.normalMap.clone();
+  carbonNormal.repeat.set(7, 7);
+  const carbonRoughness = carDetailMaps.roughnessMap.clone();
+  carbonRoughness.repeat.set(7, 7);
+  const rubberNormal = carDetailMaps.normalMap.clone();
+  rubberNormal.repeat.set(3, 3);
+
+  const paint = new THREE.MeshPhysicalMaterial({ color: cfg.principal, map: null, normalMap: paintNormal, normalScale: new THREE.Vector2(0.075, 0.075), roughnessMap: paintRoughness, metalness: cfg.mate ? 0.18 : 0.62, roughness: cfg.mate ? 0.72 : 0.24, clearcoat: cfg.mate ? 0.12 : 0.9, clearcoatRoughness: cfg.mate ? 0.48 : 0.16, envMapIntensity: 1.25 });
 
   const secondary = new THREE.MeshPhysicalMaterial({ color: cfg.secundario, metalness: 0.48, roughness: cfg.mate ? 0.68 : 0.27, clearcoat: 0.72, clearcoatRoughness: 0.2, envMapIntensity: 1.15 });
 
   const detail = new THREE.MeshPhysicalMaterial({ color: cfg.detalle, metalness: 0.58, roughness: 0.26, clearcoat: 0.65, clearcoatRoughness: 0.18, envMapIntensity: 1.1 });
 
-  const carbon = new THREE.MeshPhysicalMaterial({ color: 0x101318, metalness: 0.38, roughness: 0.48, clearcoat: 0.22, clearcoatRoughness: 0.38, envMapIntensity: 0.85 });
+  const carbon = new THREE.MeshPhysicalMaterial({ color: 0x101318, normalMap: carbonNormal, normalScale: new THREE.Vector2(0.22, 0.22), roughnessMap: carbonRoughness, metalness: 0.38, roughness: 0.48, clearcoat: 0.22, clearcoatRoughness: 0.38, envMapIntensity: 0.85 });
 
-  const rubber = new THREE.MeshPhysicalMaterial({ color: 0x090909, roughness: 0.92, metalness: 0, clearcoat: 0.025, clearcoatRoughness: 0.8 });
+  const rubber = new THREE.MeshPhysicalMaterial({ color: 0x090909, normalMap: rubberNormal, normalScale: new THREE.Vector2(0.12, 0.12), roughness: 0.92, metalness: 0, clearcoat: 0.025, clearcoatRoughness: 0.8 });
 
   const rimMat = new THREE.MeshPhysicalMaterial({ color: 0x777D85, metalness: 0.92, roughness: 0.22, clearcoat: 0.35, clearcoatRoughness: 0.2, envMapIntensity: 1.35 });
 
