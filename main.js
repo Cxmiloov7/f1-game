@@ -11,7 +11,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x78b6df);
 scene.fog = new THREE.Fog(0x9bc8df, 145, 330);
 
-const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 500);
+const camera = new THREE.PerspectiveCamera(82, window.innerWidth / window.innerHeight, 0.1, 500);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -621,6 +621,9 @@ resetCar();
 const clock = new THREE.Clock();
 const followPosition = new THREE.Vector3();
 const lookPosition = new THREE.Vector3();
+const cockpitCameraPosition = new THREE.Vector3();
+const cockpitLookPosition = new THREE.Vector3();
+const cockpitCameraUp = new THREE.Vector3(0, 1, 0);
 
 // Orienta el monoplaza siguiendo la pendiente real de la spline.
 // El eje delantero del modelo apunta hacia -Z.
@@ -782,13 +785,18 @@ function update(dt) {
   const raceInfo = document.querySelector('#raceInfo');
   if (raceInfo) raceInfo.textContent = 'PARRILLA · 20 PILOTOS · 19 IA';
 
-  const behind = new THREE.Vector3(0, 5.2, 10.8).applyAxisAngle(worldUp, state.yaw);
-  followPosition.copy(car.position).add(behind);
-  camera.position.lerp(followPosition, 1 - Math.exp(-4.2 * dt));
+  // Cámara onboard: situada delante del piloto, dentro del cockpit,
+  // siguiendo la orientación y la inclinación real del monoplaza.
+  cockpitCameraPosition.set(0, 1.43, -0.96);
+  car.localToWorld(cockpitCameraPosition);
+  cockpitLookPosition.set(0, 1.30, -42);
+  car.localToWorld(cockpitLookPosition);
+  cockpitCameraUp.set(0, 1, 0).applyQuaternion(car.quaternion).normalize();
+  camera.position.lerp(cockpitCameraPosition, 1 - Math.exp(-14 * dt));
+  camera.up.copy(cockpitCameraUp);
   cloudLayer.position.x = camera.position.x;
   cloudLayer.position.z = camera.position.z;
-  lookPosition.copy(car.position).add(new THREE.Vector3(0, 1, 0));
-  camera.lookAt(lookPosition);
+  camera.lookAt(cockpitLookPosition);
 }
 
 function animate() {
