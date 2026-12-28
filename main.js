@@ -358,6 +358,8 @@ scene.add(ground);
 // CIRCUITO MODULAR DE MÓNACO.
 const monacoTrack = createMonacoTrack(scene);
 const curve = monacoTrack.curve;
+// Desfase entre el centro de la spline y la cara superior del asfalto.
+const TRACK_SURFACE_OFFSET = 0.185;
 
 // MONOPLAZAS
 let car = crearAutoF1('ferrari');
@@ -434,7 +436,10 @@ window.addEventListener('blur', () => {
 function resetCar() {
   const point = curve.getPointAt(0.015);
   const tangent = curve.getTangentAt(0.015);
-  car.position.set(point.x, point.y, point.z);
+  // La raíz del monoplaza se coloca a la altura de la superficie real
+  // del asfalto. Las ruedas tienen radio 0.43 y su parte inferior coincide
+  // con el origen local del coche.
+  car.position.set(point.x, point.y + TRACK_SURFACE_OFFSET, point.z);
   state.yaw = Math.atan2(-tangent.x, -tangent.z);
   state.speed = 0;
   state.steer = 0;
@@ -443,7 +448,7 @@ function resetCar() {
     rival.progreso = 0.015 + (indice + 1) * (14 / curve.getLength());
     const punto = curve.getPointAt(rival.progreso % 1);
     const tangente = curve.getTangentAt(rival.progreso % 1);
-    rival.auto.position.set(punto.x, punto.y, punto.z);
+    rival.auto.position.set(punto.x, punto.y + TRACK_SURFACE_OFFSET, punto.z);
     rival.auto.rotation.y = Math.atan2(-tangente.x, -tangente.z);
   });
 }
@@ -498,38 +503,32 @@ function update(dt) {
   const direction = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
   const previousCarPosition = car.position.clone();
   car.position.addScaledVector(direction, state.speed * dt);
-  // Interpolar la altura de la pista más cercana para mantener el coche sobre las pendientes.
-  let nearestT = 0;
-  let nearestDistanceSq = Infinity;
-  for (let sample = 0; sample < 240; sample++) {
-    const t = sample / 240;
-    const samplePoint = curve.getPointAt(t);
-    const dx = samplePoint.x - car.position.x;
-    const dz = samplePoint.z - car.position.z;
-    const distanceSq = dx * dx + dz * dz;
-    if (distanceSq < nearestDistanceSq) {
-      nearestDistanceSq = distanceSq;
-      nearestT = t;
-    }
-  }
-  // Collider continuo aproximado: distancia lateral firmada respecto a la spline.
-  // El coche se detiene antes de cruzar el guardrail físico/visual.
-  const collisionPoint = curve.getPointAt(nearestT);
-  const collisionTangent = curve.getTangentAt(nearestT).normalize();
-  const collisionSide = new THREE.Vector3(-collisionTangent.z, 0, collisionTangent.x).normalize();
-  const lateralDistance = new THREE.Vector3(
-    car.position.x - collisionPoint.x, 0, car.position.z - collisionPoint.z
-  ).dot(collisionSide);
+  // Consulta de pista de alta resolución (1800 segmentos precalculados).
+  // Evita el muestreo grueso de 240 puntos que provocaba saltos verticales
+  // y usa la misma referencia geométrica que el sistema de colisiones.
+  let nearestTrack = monacoTrack.getNearestTrackPoint(car.position);
+  const nearestT = nearestTrack.t;
+  const collisionPoint = nearestTrack.point;
+  const lateralDistance = nearestTrack.lateralDistance;
+
+  // El asfalto tiene +0.035 en sus vértices y +0.15 en la malla completa.
+  // La raíz del coche coincide con la parte inferior de los neumáticos.
   const carHalfWidth = 1.05;
   const guardrailInnerEdge = 7.78;
   const outsideBarrier = Math.abs(lateralDistance) + carHalfWidth > guardrailInnerEdge;
-  if (monacoTrack.isOutsideBarrier(car.position, 1.05) || outsideBarrier || nearestDistanceSq > guardrailInnerEdge * guardrailInnerEdge) {
+  if (monacoTrack.isOutsideBarrier(car.position, carHalfWidth) ||
+      outsideBarrier ||
+      nearestTrack.distance > guardrailInnerEdge) {
     car.position.x = previousCarPosition.x;
     car.position.z = previousCarPosition.z;
     state.speed *= -0.18;
     state.steer *= 0.35;
+    nearestTrack = monacoTrack.getNearestTrackPoint(car.position);
   }
-  car.position.y = curve.getPointAt(nearestT).y;
+
+  // Ajuste vertical continuo en cada frame: las ruedas permanecen apoyadas
+  // sobre el asfalto tanto al subir como al bajar, sin caída/teletransporte.
+  car.position.y = nearestTrack.point.y + TRACK_SURFACE_OFFSET;
   car.rotation.y = state.yaw;
   car.rotation.z = THREE.MathUtils.damp(car.rotation.z, -state.steer * speedFactor * 0.055, 5, dt);
 
@@ -548,7 +547,7 @@ function update(dt) {
     rival.progreso = (rival.progreso + (rival.velocidad * rival.variacion * dt) / curve.getLength()) % 1;
     const punto = curve.getPointAt(rival.progreso);
     const tangente = curve.getTangentAt(rival.progreso);
-    rival.auto.position.set(punto.x, punto.y, punto.z);
+    rival.auto.position.set(punto.x, punto.y + TRACK_SURFACE_OFFSET, punto.z);
     rival.auto.rotation.y = Math.atan2(-tangente.x, -tangente.z);
     for (const wheel of [...rival.auto.userData.ruedasDelanteras, ...rival.auto.userData.ruedasTraseras]) {
       wheel.userData.neumatico.rotation.x -= rival.velocidad * rival.variacion * dt / rival.auto.userData.radioRueda;
