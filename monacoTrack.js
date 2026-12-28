@@ -259,29 +259,51 @@ export function createMonacoTrack(scene) {
   }
 
   function getNearestTrackPoint(position) {
-    let nearest = null;
+    // Proyección continua sobre cada segmento de la spline muestreada.
+    // A diferencia de elegir solo una muestra, interpola también Y; elimina
+    // los pequeños escalones verticales que se notaban al bajar/subir.
     let bestDistanceSq = Infinity;
+    let bestT = 0;
+    let bestCenter = null;
+    let bestTangent = null;
+
     for (let i = 0; i < COLLISION_COUNT; i++) {
-      const t = i / COLLISION_COUNT;
-      const center = curve.getPointAt(t);
+      const ta = i / COLLISION_COUNT;
+      const tb = (i + 1) / COLLISION_COUNT;
+      const a = curve.getPointAt(ta);
+      const b = curve.getPointAt(tb);
+      const abx = b.x - a.x;
+      const abz = b.z - a.z;
+      const lengthSq = abx * abx + abz * abz;
+      const rawU = lengthSq > 1e-9
+        ? ((position.x - a.x) * abx + (position.z - a.z) * abz) / lengthSq
+        : 0;
+      const u = THREE.MathUtils.clamp(rawU, 0, 1);
+      const center = new THREE.Vector3().lerpVectors(a, b, u);
       const dx = position.x - center.x;
       const dz = position.z - center.z;
       const d2 = dx * dx + dz * dz;
+
       if (d2 < bestDistanceSq) {
         bestDistanceSq = d2;
-        nearest = { t, center };
+        bestT = THREE.MathUtils.lerp(ta, tb, u);
+        bestCenter = center;
+        bestTangent = new THREE.Vector3(abx, b.y - a.y, abz).normalize();
       }
     }
-    const frame = getFrameAtDistance(nearest.t);
+
+    const frame = getFrameAtDistance(bestT);
+    // Mantener Y interpolada sobre el segmento real más cercano.
+    const point = bestCenter.clone();
     const lateralDistance = new THREE.Vector3(
-      position.x - frame.center.x, 0, position.z - frame.center.z
+      position.x - point.x, 0, position.z - point.z
     ).dot(frame.lateral);
     return {
-      t: nearest.t,
-      point: frame.center,
+      t: bestT,
+      point,
       distance: Math.sqrt(bestDistanceSq),
       lateralDistance,
-      tangent: frame.tangent,
+      tangent: bestTangent || frame.tangent,
       lateral: frame.lateral
     };
   }
