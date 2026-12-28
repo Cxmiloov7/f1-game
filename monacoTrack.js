@@ -423,7 +423,7 @@ export function createMonacoTrack(scene) {
   quay.name = 'Monaco_Harbour_Quay';
   quay.position.copy(harborCenter).addScaledVector(harborFrame.lateral, 150);
   quay.position.y = 0.05;
-  quay.rotation.y = harborAngle;
+  quay.rotation.y = harborAngle + Math.PI / 2;
   quay.receiveShadow = true;
   group.add(quay);
 
@@ -433,7 +433,7 @@ export function createMonacoTrack(scene) {
   );
   dockDeck.position.copy(quay.position);
   dockDeck.position.y += 0.68;
-  dockDeck.rotation.y = harborAngle;
+  dockDeck.rotation.y = harborAngle + Math.PI / 2;
   group.add(dockDeck);
 
   // Yates de lujo: cascos, cubiertas y cabinas mediante instancias.
@@ -759,13 +759,11 @@ export function createMonacoTrack(scene) {
     const u = tunnelStart + (i + 0.5) / tunnelSteps * (tunnelEnd - tunnelStart);
     const frame = getFrameAtDistance(u);
     const yaw = Math.atan2(frame.tangent.x, frame.tangent.z);
-    for (const side of [-1, 1]) {
-      const wall = frame.center.clone().addScaledVector(frame.lateral, side * (HALF_WIDTH + 0.45));
-      tunnelDummy.position.set(wall.x, frame.center.y + 3.25, wall.z);
-      tunnelDummy.rotation.set(0, yaw, 0);
-      tunnelDummy.updateMatrix();
-      tunnelWalls.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), tunnelDummy.matrix);
-    }
+    const inlandWall = frame.center.clone().addScaledVector(frame.lateral, HALF_WIDTH + 0.45);
+    tunnelDummy.position.set(inlandWall.x, frame.center.y + 3.25, inlandWall.z);
+    tunnelDummy.rotation.set(0, yaw, 0);
+    tunnelDummy.updateMatrix();
+    tunnelWalls.setMatrixAt(i, tunnelDummy.matrix);
     tunnelDummy.position.set(frame.center.x, frame.center.y + 6.85, frame.center.z);
     tunnelDummy.rotation.set(0, yaw, 0);
     tunnelDummy.scale.set(1, 1, 1);
@@ -784,6 +782,7 @@ export function createMonacoTrack(scene) {
       tunnelLEDs.setMatrixAt(tunnelLedIndex++, tunnelDummy.matrix);
     }
   }
+  tunnelWalls.count = tunnelSteps;
   tunnelWalls.instanceMatrix.needsUpdate = true;
   tunnelRoof.instanceMatrix.needsUpdate = true;
   tunnelSeaColumns.count = tunnelColumnIndex;
