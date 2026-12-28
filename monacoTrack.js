@@ -13,7 +13,7 @@ import * as THREE from 'three';
  */
 export function createMonacoTrack(scene) {
   const group = new THREE.Group();
-  group.name = 'MonacoTrack_Step1';
+  group.name = 'MonacoTrack_Step2';
   scene.add(group);
 
   // Puntos 3D solicitados. No se alteran ni se sustituyen.
@@ -227,6 +227,214 @@ export function createMonacoTrack(scene) {
 
   const leftGuardrail = createGuardrail(-1);
   const rightGuardrail = createGuardrail(1);
+
+
+  // PASO 2 — TÚNEL: cubre el tramo definido por los puntos 13, 14 y 15.
+  // Se usa el parámetro Catmull-Rom original para recorrer esos puntos de control.
+  const tunnelStart = 13 / points.length;
+  const tunnelEnd = 15 / points.length;
+  const tunnelSamples = 220;
+  const tunnelAcross = 28;
+  const tunnelVertices = [];
+  const tunnelIndices = [];
+  const tunnelWallVertices = [];
+  const tunnelWallIndices = [];
+
+  for (let i = 0; i <= tunnelSamples; i++) {
+    const u = i / tunnelSamples;
+    const t = THREE.MathUtils.lerp(tunnelStart, tunnelEnd, u);
+    const center = curve.getPoint(t);
+    const tangent = curve.getTangent(t).normalize();
+    const horizontalTangent = new THREE.Vector3(tangent.x, 0, tangent.z).normalize();
+    const lateral = new THREE.Vector3().crossVectors(UP, horizontalTangent).normalize();
+    if (lateral.lengthSq() < 1e-8) lateral.set(1, 0, 0);
+
+    // Techo arqueado: el arco deja libre el ancho de pista y sus guardrails.
+    for (let j = 0; j <= tunnelAcross; j++) {
+      const angle = Math.PI * j / tunnelAcross;
+      const across = Math.cos(angle) * 8.0;
+      const height = 5.0 + Math.sin(angle) * 5.0;
+      const p = center.clone()
+        .addScaledVector(lateral, across)
+        .add(new THREE.Vector3(0, height, 0));
+      tunnelVertices.push(p.x, p.y, p.z);
+
+      if (i < tunnelSamples && j < tunnelAcross) {
+        const a = i * (tunnelAcross + 1) + j;
+        const b = a + tunnelAcross + 1;
+        tunnelIndices.push(a, a + 1, b, a + 1, b + 1, b);
+      }
+    }
+
+    // Pared exterior continua en el lado +lateral del túnel.
+    const wallBase = center.clone().addScaledVector(lateral, 8.0);
+    const lower = wallBase.clone().add(new THREE.Vector3(0, 0.05, 0));
+    const upper = wallBase.clone().add(new THREE.Vector3(0, 5.1, 0));
+    tunnelWallVertices.push(lower.x, lower.y, lower.z, upper.x, upper.y, upper.z);
+    if (i < tunnelSamples) {
+      const a = i * 2;
+      tunnelWallIndices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    }
+  }
+
+  const tunnelMaterial = new THREE.MeshStandardMaterial({
+    color: 0x252b31,
+    roughness: 0.96,
+    metalness: 0.12,
+    side: THREE.DoubleSide
+  });
+  const tunnelRoofGeometry = new THREE.BufferGeometry();
+  tunnelRoofGeometry.setAttribute('position', new THREE.Float32BufferAttribute(tunnelVertices, 3));
+  tunnelRoofGeometry.setIndex(tunnelIndices);
+  tunnelRoofGeometry.computeVertexNormals();
+  const tunnelRoof = new THREE.Mesh(tunnelRoofGeometry, tunnelMaterial);
+  tunnelRoof.name = 'Monaco_Tunnel_Roof';
+  tunnelRoof.receiveShadow = true;
+  group.add(tunnelRoof);
+
+  const tunnelWallGeometry = new THREE.BufferGeometry();
+  tunnelWallGeometry.setAttribute('position', new THREE.Float32BufferAttribute(tunnelWallVertices, 3));
+  tunnelWallGeometry.setIndex(tunnelWallIndices);
+  tunnelWallGeometry.computeVertexNormals();
+  const tunnelWall = new THREE.Mesh(tunnelWallGeometry, tunnelMaterial);
+  tunnelWall.name = 'Monaco_Tunnel_Outer_Wall';
+  tunnelWall.receiveShadow = true;
+  group.add(tunnelWall);
+
+  // Luminarias rectangulares emisivas, separadas aproximadamente 15 unidades.
+  const tunnelLightMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffe7bd,
+    emissive: 0xffa94d,
+    emissiveIntensity: 2.7,
+    roughness: 0.35
+  });
+  const tunnelLength = curve.getLength() * (tunnelEnd - tunnelStart);
+  const lightCount = Math.max(2, Math.floor(tunnelLength / 15) + 1);
+  for (let i = 0; i < lightCount; i++) {
+    const u = i / (lightCount - 1);
+    const t = THREE.MathUtils.lerp(tunnelStart, tunnelEnd, u);
+    const center = curve.getPoint(t);
+    const tangent = curve.getTangent(t).normalize();
+    const lightPanel = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 0.16, 0.75),
+      tunnelLightMaterial
+    );
+    lightPanel.position.set(center.x, center.y + 9.65, center.z);
+    lightPanel.rotation.y = Math.atan2(tangent.x, tangent.z);
+    lightPanel.name = 'Monaco_Tunnel_Ceiling_Light';
+    group.add(lightPanel);
+  }
+
+  // PASO 2 — PUERTO: agua azul oscura brillante al lado de la piscina.
+  const water = new THREE.Mesh(
+    new THREE.PlaneGeometry(150, 105),
+    new THREE.MeshPhysicalMaterial({
+      color: 0x063e60,
+      roughness: 0.16,
+      metalness: 0.34,
+      clearcoat: 1,
+      clearcoatRoughness: 0.08
+    })
+  );
+  water.name = 'Monaco_Harbour_Water';
+  water.rotation.x = -Math.PI / 2;
+  water.position.set(20, -0.55, 240);
+  water.receiveShadow = true;
+  group.add(water);
+
+  // Cuatro yates blancos de geometría simple: casco, cubierta, cabina y mástil.
+  const yachtHullMaterial = new THREE.MeshStandardMaterial({
+    color: 0xf4f5f2,
+    roughness: 0.34,
+    metalness: 0.08
+  });
+  const yachtDeckMaterial = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.42
+  });
+  const yachtWindowMaterial = new THREE.MeshStandardMaterial({
+    color: 0x31536a,
+    roughness: 0.28,
+    metalness: 0.18
+  });
+
+  const yachtPositions = [
+    [-28, 218, -0.12],
+    [8, 232, 0.08],
+    [43, 250, -0.10],
+    [70, 267, 0.14]
+  ];
+  yachtPositions.forEach(([x, z, yaw], index) => {
+    const yacht = new THREE.Group();
+    yacht.name = 'Monaco_White_Yacht_' + (index + 1);
+
+    const hull = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.25, 1.45, 8.8, 8, 1, false),
+      yachtHullMaterial
+    );
+    hull.rotation.z = Math.PI / 2;
+    hull.scale.set(1, 0.55, 1);
+    hull.position.y = 0.12;
+    yacht.add(hull);
+
+    const deck = new THREE.Mesh(
+      new THREE.BoxGeometry(5.2, 0.48, 2.15),
+      yachtDeckMaterial
+    );
+    deck.position.set(0, 0.72, 0);
+    yacht.add(deck);
+
+    const cabin = new THREE.Mesh(
+      new THREE.BoxGeometry(2.15, 0.92, 1.65),
+      yachtDeckMaterial
+    );
+    cabin.position.set(-0.35, 1.36, 0);
+    yacht.add(cabin);
+
+    const frontWindow = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.42, 1.35),
+      yachtWindowMaterial
+    );
+    frontWindow.position.set(0.78, 1.45, 0);
+    yacht.add(frontWindow);
+
+    const mast = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.045, 0.06, 3.1, 8),
+      new THREE.MeshStandardMaterial({ color: 0xe9e9e4, metalness: 0.55, roughness: 0.42 })
+    );
+    mast.position.set(-2.25, 2.15, 0);
+    yacht.add(mast);
+
+    yacht.position.set(x, -0.28, z);
+    yacht.rotation.y = yaw;
+    yacht.traverse((object) => {
+      if (object.isMesh) {
+        object.castShadow = true;
+        object.receiveShadow = true;
+      }
+    });
+    group.add(yacht);
+  });
+
+  // PASO 2 — ILUMINACIÓN cálida y cielo azul claro.
+  scene.background = new THREE.Color(0x9bc9e8);
+  const warmSun = new THREE.DirectionalLight(0xffdfb2, 2.6);
+  warmSun.name = 'Monaco_Warm_Sun';
+  warmSun.position.set(-120, 190, 95);
+  warmSun.castShadow = true;
+  warmSun.shadow.mapSize.set(2048, 2048);
+  warmSun.shadow.camera.left = -280;
+  warmSun.shadow.camera.right = 280;
+  warmSun.shadow.camera.top = 280;
+  warmSun.shadow.camera.bottom = -280;
+  warmSun.shadow.camera.near = 1;
+  warmSun.shadow.camera.far = 600;
+  warmSun.shadow.bias = -0.00025;
+  scene.add(warmSun);
+
+  const skyFill = new THREE.HemisphereLight(0xd9edff, 0x53616c, 0.75);
+  skyFill.name = 'Monaco_Sky_Fill';
+  scene.add(skyFill);
 
   return {
     group,
