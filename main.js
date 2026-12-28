@@ -548,6 +548,44 @@ fencePosts.instanceMatrix.needsUpdate = true;
 fencePosts.castShadow = true;
 trackGroup.add(fencePosts);
 
+// Guardrails continuos y paneles de malla. Las instancias reducen draw calls.
+const railGeometry = new THREE.BoxGeometry(1.98, 0.22, 0.18);
+const railMaterial = new THREE.MeshStandardMaterial({ color: 0x9ca8b0, metalness: 0.82, roughness: 0.3 });
+const rails = new THREE.InstancedMesh(railGeometry, railMaterial, 1040);
+const fencePanelGeometry = new THREE.BoxGeometry(1.92, 1.75, 0.035);
+const fencePanelMaterial = new THREE.MeshStandardMaterial({
+  color: 0x68757d, metalness: 0.62, roughness: 0.48,
+  transparent: true, opacity: 0.58, side: THREE.DoubleSide
+});
+const fencePanels = new THREE.InstancedMesh(fencePanelGeometry, fencePanelMaterial, 520);
+const railDummy = new THREE.Object3D();
+let railIndex = 0;
+let panelIndex = 0;
+for (let i = 0; i < 260; i++) {
+  const t = i / 260;
+  const p = curve.getPointAt(t);
+  const tangent = curve.getTangentAt(t).normalize();
+  const side = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+  for (const sign of [-1, 1]) {
+    const base = p.clone().addScaledVector(side, sign * 8.42);
+    const yaw = Math.atan2(tangent.x, tangent.z);
+    for (const yOffset of [0.62, 1.18]) {
+      railDummy.position.set(base.x, p.y + yOffset, base.z);
+      railDummy.rotation.set(0, yaw, 0);
+      railDummy.updateMatrix();
+      rails.setMatrixAt(railIndex++, railDummy.matrix);
+    }
+    railDummy.position.set(base.x, p.y + 2.02, base.z);
+    railDummy.rotation.set(0, yaw, 0);
+    railDummy.updateMatrix();
+    fencePanels.setMatrixAt(panelIndex++, railDummy.matrix);
+  }
+}
+rails.instanceMatrix.needsUpdate = true;
+fencePanels.instanceMatrix.needsUpdate = true;
+rails.castShadow = true;
+trackGroup.add(rails, fencePanels);
+
 // TÚNEL: bóveda continua, bocas de hormigón y luminarias cálidas en el techo.
 const tunnelStart = 0.465;
 const tunnelEnd = 0.565;
@@ -920,11 +958,22 @@ function update(dt) {
       nearestT = t;
     }
   }
-  // Colisión arcade con los límites laterales del asfalto (no atraviesa guardrails).
-  if (nearestDistanceSq > 6.25 * 6.25) {
+  // Collider continuo aproximado: distancia lateral firmada respecto a la spline.
+  // El coche se detiene antes de cruzar el guardrail físico/visual.
+  const collisionPoint = curve.getPointAt(nearestT);
+  const collisionTangent = curve.getTangentAt(nearestT).normalize();
+  const collisionSide = new THREE.Vector3(-collisionTangent.z, 0, collisionTangent.x).normalize();
+  const lateralDistance = new THREE.Vector3(
+    car.position.x - collisionPoint.x, 0, car.position.z - collisionPoint.z
+  ).dot(collisionSide);
+  const carHalfWidth = 1.05;
+  const guardrailInnerEdge = 7.78;
+  const outsideBarrier = Math.abs(lateralDistance) + carHalfWidth > guardrailInnerEdge;
+  if (outsideBarrier || nearestDistanceSq > guardrailInnerEdge * guardrailInnerEdge) {
     car.position.x = previousCarPosition.x;
     car.position.z = previousCarPosition.z;
-    state.speed *= -0.16;
+    state.speed *= -0.18;
+    state.steer *= 0.35;
   }
   car.position.y = curve.getPointAt(nearestT).y;
   car.rotation.y = state.yaw;
