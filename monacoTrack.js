@@ -531,7 +531,8 @@ export function createMonacoTrack(scene) {
   const buildingCapacity = 320;
   const buildings = new THREE.InstancedMesh(buildingGeometry, buildingMaterial, buildingCapacity);
   buildings.name = 'Monaco_Residential_Hotels_Instanced';
-  // Tres familias cromáticas: crema, ocre cálido y terracota (con variaciones por instancia).\n  const buildingColors = [0xf0e2c8, 0xf6ead5, 0xd8a96f, 0xc99155, 0xc98568, 0xb8795f];
+  // Tres familias cromáticas: crema, ocre cálido y terracota (con variaciones por instancia).
+  const buildingColors = [0xf0e2c8, 0xf6ead5, 0xd8a96f, 0xc99155, 0xc98568, 0xb8795f];
   let buildingCount = 0;
 
   // Regla anticolisión: centro y cuatro esquinas deben estar a >=14 m.
