@@ -290,6 +290,453 @@ export function createMonacoTrack(scene) {
     return Math.abs(nearest.lateralDistance) + vehicleHalfWidth > HALF_WIDTH;
   }
 
+
+  // ============================================================
+  // TERRENO, PUERTO Y ARQUITECTURA DE MONTE CARLO
+  // ============================================================
+
+  // Muestras espaciales reutilizables: evitan consultar la spline completa
+  // para cada vértice del terreno y para cada candidato arquitectónico.
+  const ENV_SAMPLE_COUNT = 1600;
+  const environmentSamples = [];
+  for (let i = 0; i < ENV_SAMPLE_COUNT; i++) {
+    const u = i / ENV_SAMPLE_COUNT;
+    const frame = getFrameAtDistance(u);
+    environmentSamples.push({ u, center: frame.center, lateral: frame.lateral });
+  }
+
+  function nearestEnvironmentSample(x, z) {
+    let best = environmentSamples[0];
+    let bestSq = Infinity;
+    for (let i = 0; i < environmentSamples.length; i++) {
+      const sample = environmentSamples[i];
+      const dx = x - sample.center.x;
+      const dz = z - sample.center.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestSq) {
+        bestSq = d2;
+        best = sample;
+      }
+    }
+    return { sample: best, distance: Math.sqrt(bestSq) };
+  }
+
+  // El terreno se extiende más allá de la huella GPS. Cada vértice sigue
+  // la elevación local de la pista, con transición gradual hacia las colinas.
+  const terrainWidth = 1120;
+  const terrainDepth = 1380;
+  const terrainSegments = 200;
+  const terrainGeometry = new THREE.PlaneGeometry(
+    terrainWidth, terrainDepth, terrainSegments, terrainSegments
+  );
+  terrainGeometry.rotateX(-Math.PI / 2);
+  const terrainPositions = terrainGeometry.attributes.position;
+  const terrainCenterX = -105;
+  const terrainCenterZ = -470;
+  const portWaterHeight = -0.5;
+
+  for (let i = 0; i < terrainPositions.count; i++) {
+    const x = terrainPositions.getX(i) + terrainCenterX;
+    const z = terrainPositions.getZ(i) + terrainCenterZ;
+    const nearest = nearestEnvironmentSample(x, z);
+    const localTrackY = nearest.sample.center.y - 0.15;
+    const hillBlend = THREE.MathUtils.smoothstep(nearest.distance, 45, 260);
+    const distantHillY = 5 + 24 * hillBlend;
+    let y = THREE.MathUtils.lerp(localTrackY, distantHillY, hillBlend);
+
+    // Zona baja del puerto: plataforma a nivel de muelle.
+    if (nearest.sample.u >= 0.50 && nearest.sample.u <= 0.85 && nearest.distance > 22) {
+      const portBlend = 1 - THREE.MathUtils.smoothstep(nearest.distance, 22, 95);
+      y = THREE.MathUtils.lerp(y, portWaterHeight, portBlend);
+    }
+    terrainPositions.setY(i, y);
+  }
+  terrainPositions.needsUpdate = true;
+  terrainGeometry.computeVertexNormals();
+
+  const concreteCanvas = document.createElement('canvas');
+  concreteCanvas.width = 512;
+  concreteCanvas.height = 512;
+  const concreteCtx = concreteCanvas.getContext('2d');
+  concreteCtx.fillStyle = '#aaa69c';
+  concreteCtx.fillRect(0, 0, 512, 512);
+  let concreteSeed = 7719;
+  const concreteRandom = () => {
+    concreteSeed = (concreteSeed * 1664525 + 1013904223) >>> 0;
+    return concreteSeed / 4294967296;
+  };
+  for (let i = 0; i < 18000; i++) {
+    const shade = Math.floor(105 + concreteRandom() * 75);
+    concreteCtx.fillStyle = 'rgba(' + shade + ',' + shade + ',' + (shade - 5) + ',0.16)';
+    concreteCtx.fillRect(concreteRandom() * 512, concreteRandom() * 512, 1 + concreteRandom() * 3, 1 + concreteRandom() * 3);
+  }
+  concreteCtx.strokeStyle = 'rgba(65,65,60,0.18)';
+  concreteCtx.lineWidth = 2;
+  for (let i = 0; i <= 512; i += 128) {
+    concreteCtx.beginPath(); concreteCtx.moveTo(i, 0); concreteCtx.lineTo(i, 512); concreteCtx.stroke();
+    concreteCtx.beginPath(); concreteCtx.moveTo(0, i); concreteCtx.lineTo(512, i); concreteCtx.stroke();
+  }
+  const concreteTexture = new THREE.CanvasTexture(concreteCanvas);
+  concreteTexture.colorSpace = THREE.SRGBColorSpace;
+  concreteTexture.wrapS = concreteTexture.wrapT = THREE.RepeatWrapping;
+  concreteTexture.repeat.set(7, 9);
+  concreteTexture.anisotropy = 4;
+
+  const terrain = new THREE.Mesh(
+    terrainGeometry,
+    new THREE.MeshStandardMaterial({ map: concreteTexture, color: 0xd4d0c6, roughness: 0.96 })
+  );
+  terrain.name = 'Monaco_Relief_City_Terrain';
+  terrain.position.set(terrainCenterX, 0, terrainCenterZ);
+  terrain.receiveShadow = true;
+  group.add(terrain);
+
+  // Puerto: agua brillante colocada en el lado exterior de la sección 0.50–0.85.
+  const harborFrame = getFrameAtDistance(0.665);
+  const harborCenter = harborFrame.center.clone().addScaledVector(harborFrame.lateral, 178);
+  const harborAngle = Math.atan2(harborFrame.tangent.x, harborFrame.tangent.z);
+  const waterGeometry = new THREE.PlaneGeometry(410, 300, 1, 1);
+  waterGeometry.rotateX(-Math.PI / 2);
+  const water = new THREE.Mesh(
+    waterGeometry,
+    new THREE.MeshStandardMaterial({
+      color: 0x075b83,
+      roughness: 0.1,
+      metalness: 0.8,
+      emissive: 0x062c45,
+      emissiveIntensity: 0.22,
+      side: THREE.DoubleSide
+    })
+  );
+  water.name = 'Monaco_Harbour_Water';
+  water.position.set(harborCenter.x, portWaterHeight, harborCenter.z);
+  water.rotation.y = harborAngle;
+  water.receiveShadow = true;
+  group.add(water);
+
+  // Muelle de hormigón y tablones de madera, alineados con la costa.
+  const quay = new THREE.Mesh(
+    new THREE.BoxGeometry(390, 1.15, 13),
+    new THREE.MeshStandardMaterial({ color: 0xaaa69b, roughness: 0.9 })
+  );
+  quay.name = 'Monaco_Harbour_Quay';
+  quay.position.copy(harborCenter).addScaledVector(harborFrame.lateral, -18);
+  quay.position.y = 0.05;
+  quay.rotation.y = harborAngle;
+  quay.receiveShadow = true;
+  group.add(quay);
+
+  const dockDeck = new THREE.Mesh(
+    new THREE.BoxGeometry(360, 0.18, 8),
+    new THREE.MeshStandardMaterial({ color: 0x79563a, roughness: 0.88 })
+  );
+  dockDeck.position.copy(quay.position);
+  dockDeck.position.y += 0.68;
+  dockDeck.rotation.y = harborAngle;
+  group.add(dockDeck);
+
+  // Yates de lujo: cascos, cubiertas y cabinas mediante instancias.
+  const yachtCount = 6;
+  const yachtHull = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(25, 2.2, 6.2),
+    new THREE.MeshStandardMaterial({ color: 0xf4f5f2, roughness: 0.34, metalness: 0.12 }),
+    yachtCount
+  );
+  const yachtDeck = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(17, 1.1, 5.5),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 }),
+    yachtCount
+  );
+  const yachtCabin = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(7.5, 2.3, 4.2),
+    new THREE.MeshStandardMaterial({ color: 0xdce8ed, roughness: 0.3, metalness: 0.1 }),
+    yachtCount
+  );
+  const yachtDummy = new THREE.Object3D();
+  for (let i = 0; i < yachtCount; i++) {
+    const along = (i - 2.5) * 43;
+    const x = harborCenter.x + harborFrame.tangent.x * along;
+    const z = harborCenter.z + harborFrame.tangent.z * along;
+    const y = portWaterHeight + 1.35;
+    const yaw = harborAngle + Math.PI / 2;
+    yachtDummy.position.set(x, y, z);
+    yachtDummy.rotation.set(0, yaw, 0);
+    yachtDummy.scale.set(1, 1, 1);
+    yachtDummy.updateMatrix();
+    yachtHull.setMatrixAt(i, yachtDummy.matrix);
+    yachtDummy.position.y += 1.55;
+    yachtDummy.scale.set(0.88, 1, 0.9);
+    yachtDummy.updateMatrix();
+    yachtDeck.setMatrixAt(i, yachtDummy.matrix);
+    yachtDummy.position.y += 1.45;
+    yachtDummy.scale.set(1, 1, 1);
+    yachtDummy.updateMatrix();
+    yachtCabin.setMatrixAt(i, yachtDummy.matrix);
+  }
+  yachtHull.instanceMatrix.needsUpdate = true;
+  yachtDeck.instanceMatrix.needsUpdate = true;
+  yachtCabin.instanceMatrix.needsUpdate = true;
+  yachtHull.castShadow = yachtDeck.castShadow = yachtCabin.castShadow = true;
+  group.add(yachtHull, yachtDeck, yachtCabin);
+
+  // Fachada procedural mediterránea con ventanas y balcones.
+  const architectureCanvas = document.createElement('canvas');
+  architectureCanvas.width = 512;
+  architectureCanvas.height = 512;
+  const architectureCtx = architectureCanvas.getContext('2d');
+  architectureCtx.fillStyle = '#e8d7b9';
+  architectureCtx.fillRect(0, 0, 512, 512);
+  for (let row = 0; row < 6; row++) {
+    for (let col = 0; col < 5; col++) {
+      const x = 25 + col * 98;
+      const y = 18 + row * 82;
+      architectureCtx.fillStyle = '#9b795b';
+      architectureCtx.fillRect(x - 5, y - 5, 65, 63);
+      architectureCtx.fillStyle = '#354e60';
+      architectureCtx.fillRect(x, y, 55, 52);
+      architectureCtx.fillStyle = 'rgba(174,214,230,0.58)';
+      architectureCtx.fillRect(x + 4, y + 4, 21, 19);
+      architectureCtx.fillRect(x + 30, y + 4, 21, 19);
+      architectureCtx.fillStyle = '#e9d8bd';
+      architectureCtx.fillRect(x + 26, y, 4, 52);
+      architectureCtx.fillRect(x, y + 25, 55, 4);
+      architectureCtx.fillStyle = '#f2e5ce';
+      architectureCtx.fillRect(x - 7, y + 52, 69, 5);
+      architectureCtx.fillStyle = '#81664f';
+      architectureCtx.fillRect(x - 8, y + 58, 71, 4);
+    }
+  }
+  const architectureTexture = new THREE.CanvasTexture(architectureCanvas);
+  architectureTexture.colorSpace = THREE.SRGBColorSpace;
+  architectureTexture.wrapS = architectureTexture.wrapT = THREE.RepeatWrapping;
+  architectureTexture.anisotropy = 4;
+
+  const buildingGeometry = new THREE.BoxGeometry(1, 1, 1);
+  const buildingMaterial = new THREE.MeshStandardMaterial({
+    map: architectureTexture, color: 0xffffff, roughness: 0.9
+  });
+  const buildingCapacity = 90;
+  const buildings = new THREE.InstancedMesh(buildingGeometry, buildingMaterial, buildingCapacity);
+  buildings.name = 'Monaco_Residential_Hotels_Instanced';
+  const buildingColors = [0xf0e2c8, 0xd8c09a, 0xe9e4d8, 0xc98568, 0xb8795f, 0xd8c8ad];
+  let buildingCount = 0;
+
+  // Regla anticolisión: centro y cuatro esquinas deben estar a >=14 m.
+  function buildingCandidateIsSafe(x, z, width, depth, yaw) {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const corners = [
+      [0, 0],
+      [-width / 2, -depth / 2], [-width / 2, depth / 2],
+      [width / 2, -depth / 2], [width / 2, depth / 2]
+    ];
+    for (let i = 0; i < corners.length; i++) {
+      const lx = corners[i][0], lz = corners[i][1];
+      const wx = x + lx * c + lz * s;
+      const wz = z - lx * s + lz * c;
+      if (nearestEnvironmentSample(wx, wz).distance < 14) return false;
+    }
+    return true;
+  }
+
+  function addBuilding(x, z, width, depth, height, yaw, color) {
+    if (buildingCount >= buildingCapacity) return false;
+    if (!buildingCandidateIsSafe(x, z, width, depth, yaw)) return false;
+    const nearest = nearestEnvironmentSample(x, z);
+    const baseY = nearest.sample.center.y - 0.1;
+    const dummyBuilding = new THREE.Object3D();
+    dummyBuilding.position.set(x, baseY + height / 2, z);
+    dummyBuilding.rotation.y = yaw;
+    dummyBuilding.scale.set(width, height, depth);
+    dummyBuilding.updateMatrix();
+    buildings.setMatrixAt(buildingCount, dummyBuilding.matrix);
+    buildings.setColorAt(buildingCount, new THREE.Color(color));
+    buildingCount++;
+    return true;
+  }
+
+  // Hoteles y bloques escalonados a ambos lados de las subidas y bajadas.
+  const architectureZones = [
+    [0.05, 0.45], [0.85, 0.98]
+  ];
+  for (let zone = 0; zone < architectureZones.length; zone++) {
+    const [u0, u1] = architectureZones[zone];
+    for (let u = u0; u <= u1 && buildingCount < buildingCapacity; u += 0.027) {
+      const frame = getFrameAtDistance(u);
+      for (const side of [-1, 1]) {
+        const offset = 31 + ((Math.floor(u * 1000) % 3) * 12);
+        const p = frame.center.clone().addScaledVector(frame.lateral, side * offset);
+        const width = 13 + (Math.floor(u * 100) % 4) * 2;
+        const depth = 11 + (Math.floor(u * 70) % 3) * 2;
+        const height = 16 + (Math.floor(u * 900) % 4) * 5;
+        const yaw = Math.atan2(frame.tangent.x, frame.tangent.z) + side * 0.12;
+        addBuilding(p.x, p.z, width, depth, height, yaw, buildingColors[(Math.floor(u * 100) + zone) % buildingColors.length]);
+      }
+    }
+  }
+  buildings.count = buildingCount;
+  buildings.instanceMatrix.needsUpdate = true;
+  if (buildings.instanceColor) buildings.instanceColor.needsUpdate = true;
+  buildings.castShadow = true;
+  buildings.receiveShadow = true;
+  group.add(buildings);
+
+  // Casino Belle Époque: volumen crema, columnas, cúpulas verdes y jardines.
+  const casinoFrame = getFrameAtDistance(0.205);
+  const casinoCenter = casinoFrame.center.clone().addScaledVector(casinoFrame.lateral, -39);
+  if (buildingCandidateIsSafe(casinoCenter.x, casinoCenter.z, 46, 25, Math.atan2(casinoFrame.tangent.x, casinoFrame.tangent.z))) {
+    const casino = new THREE.Group();
+    casino.name = 'Monaco_Casino_Belle_Epoque';
+    const cream = new THREE.MeshStandardMaterial({ color: 0xe8d5ad, roughness: 0.78 });
+    const gold = new THREE.MeshStandardMaterial({ color: 0xb58a4a, metalness: 0.45, roughness: 0.42 });
+    const green = new THREE.MeshStandardMaterial({ color: 0x326d5a, roughness: 0.62 });
+    const mainHall = new THREE.Mesh(new THREE.BoxGeometry(46, 17, 25), cream);
+    mainHall.position.y = 8.5;
+    casino.add(mainHall);
+    const upperHall = new THREE.Mesh(new THREE.BoxGeometry(34, 7, 20), cream);
+    upperHall.position.set(0, 19, 0);
+    casino.add(upperHall);
+    const columnGeometry = new THREE.CylinderGeometry(0.65, 0.8, 12, 10);
+    for (let i = -4; i <= 4; i++) {
+      const column = new THREE.Mesh(columnGeometry, gold);
+      column.position.set(i * 4.4, 6, 13.2);
+      casino.add(column);
+    }
+    for (const domeX of [-13, 13]) {
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.2, 3.5, 16), cream);
+      drum.position.set(domeX, 24, -2);
+      casino.add(drum);
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(4.5, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), green);
+      dome.position.set(domeX, 25.5, -2);
+      casino.add(dome);
+      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.7, 8, 6), gold);
+      finial.position.set(domeX, 30, -2);
+      casino.add(finial);
+    }
+    casino.rotation.y = Math.atan2(casinoFrame.tangent.x, casinoFrame.tangent.z);
+    casino.position.set(casinoCenter.x, casinoFrame.center.y - 0.05, casinoCenter.z);
+    casino.traverse((object) => {
+      if (object.isMesh) { object.castShadow = true; object.receiveShadow = true; }
+    });
+    group.add(casino);
+
+    const gardenMaterial = new THREE.MeshStandardMaterial({ color: 0x477b4d, roughness: 0.95 });
+    const garden = new THREE.Mesh(new THREE.BoxGeometry(56, 0.55, 15), gardenMaterial);
+    garden.position.set(casinoCenter.x, casinoFrame.center.y + 0.1, casinoCenter.z + 22);
+    garden.rotation.y = casino.rotation.y;
+    garden.receiveShadow = true;
+    group.add(garden);
+    const hedgeGeometry = new THREE.BoxGeometry(1, 1, 1);
+    const hedges = new THREE.InstancedMesh(hedgeGeometry, gardenMaterial, 12);
+    const hedgeDummy = new THREE.Object3D();
+    for (let i = 0; i < 12; i++) {
+      hedgeDummy.position.set(casinoCenter.x - 24 + i * 4.3, casinoFrame.center.y + 1.0, casinoCenter.z + 29);
+      hedgeDummy.scale.set(3.4, 1.8, 2.2);
+      hedgeDummy.updateMatrix();
+      hedges.setMatrixAt(i, hedgeDummy.matrix);
+    }
+    hedges.instanceMatrix.needsUpdate = true;
+    group.add(hedges);
+  }
+
+  // Palmeras y farolas instanciadas; todas se validan con centro y huella.
+  const palmCandidates = [];
+  const lampCandidates = [];
+  for (let u = 0.035; u < 0.99; u += 0.018) {
+    if (u > 0.50 && u < 0.85) continue;
+    const frame = getFrameAtDistance(u);
+    for (const side of [-1, 1]) {
+      const p = frame.center.clone().addScaledVector(frame.lateral, side * 24);
+      if (buildingCandidateIsSafe(p.x, p.z, 3.5, 3.5, 0)) palmCandidates.push({ x: p.x, z: p.z, y: frame.center.y });
+      const lamp = frame.center.clone().addScaledVector(frame.lateral, side * 17);
+      if (buildingCandidateIsSafe(lamp.x, lamp.z, 1.2, 1.2, 0)) lampCandidates.push({ x: lamp.x, z: lamp.z, y: frame.center.y });
+    }
+  }
+
+  const palmTrunkGeometry = new THREE.CylinderGeometry(0.24, 0.34, 7.2, 7);
+  const palmTrunks = new THREE.InstancedMesh(
+    palmTrunkGeometry,
+    new THREE.MeshStandardMaterial({ color: 0x806044, roughness: 0.94 }),
+    Math.max(1, palmCandidates.length)
+  );
+  const palmLeafGeometry = new THREE.ConeGeometry(0.48, 4.8, 5);
+  palmLeafGeometry.translate(0, 2.0, 0);
+  const palmLeaves = new THREE.InstancedMesh(
+    palmLeafGeometry,
+    new THREE.MeshStandardMaterial({ color: 0x287347, roughness: 0.88 }),
+    Math.max(1, palmCandidates.length * 6)
+  );
+  const palmDummy = new THREE.Object3D();
+  let leafCursor = 0;
+  for (let i = 0; i < palmCandidates.length; i++) {
+    const p = palmCandidates[i];
+    palmDummy.position.set(p.x, p.y + 3.4, p.z);
+    palmDummy.updateMatrix();
+    palmTrunks.setMatrixAt(i, palmDummy.matrix);
+    for (let j = 0; j < 6; j++) {
+      const angle = j * Math.PI / 3;
+      palmDummy.position.set(p.x + Math.cos(angle), p.y + 7.0, p.z + Math.sin(angle));
+      palmDummy.rotation.set(-0.75, -angle, 0.2);
+      palmDummy.scale.set(1, 0.8, 1);
+      palmDummy.updateMatrix();
+      palmLeaves.setMatrixAt(leafCursor++, palmDummy.matrix);
+    }
+  }
+  palmLeaves.count = leafCursor;
+  palmTrunks.instanceMatrix.needsUpdate = true;
+  palmLeaves.instanceMatrix.needsUpdate = true;
+  palmTrunks.castShadow = palmLeaves.castShadow = true;
+  group.add(palmTrunks, palmLeaves);
+
+  const lampPosts = new THREE.InstancedMesh(
+    new THREE.CylinderGeometry(0.12, 0.16, 5.5, 6),
+    new THREE.MeshStandardMaterial({ color: 0x3e4448, metalness: 0.7, roughness: 0.4 }),
+    Math.max(1, lampCandidates.length)
+  );
+  const lampHeads = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1.5, 0.22, 0.55),
+    new THREE.MeshStandardMaterial({ color: 0xffe7a5, emissive: 0xffc45c, emissiveIntensity: 1.5 }),
+    Math.max(1, lampCandidates.length)
+  );
+  for (let i = 0; i < lampCandidates.length; i++) {
+    const p = lampCandidates[i];
+    dummy.position.set(p.x, p.y + 2.7, p.z);
+    dummy.scale.set(1, 1, 1);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    lampPosts.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(p.x, p.y + 5.5, p.z);
+    dummy.updateMatrix();
+    lampHeads.setMatrixAt(i, dummy.matrix);
+  }
+  lampPosts.instanceMatrix.needsUpdate = true;
+  lampHeads.instanceMatrix.needsUpdate = true;
+  group.add(lampPosts, lampHeads);
+
+  // Montañas de fondo: silueta suave alrededor del perímetro del terreno.
+  const ridgeMaterial = new THREE.MeshStandardMaterial({ color: 0x718b83, roughness: 1 });
+  const ridgeGeometry = new THREE.ConeGeometry(1, 1, 7);
+  const ridges = new THREE.InstancedMesh(ridgeGeometry, ridgeMaterial, 24);
+  const ridgeDummy = new THREE.Object3D();
+  for (let i = 0; i < 24; i++) {
+    const angle = i / 24 * Math.PI * 2;
+    const radiusX = terrainWidth * 0.47;
+    const radiusZ = terrainDepth * 0.47;
+    const x = terrainCenterX + Math.cos(angle) * radiusX;
+    const z = terrainCenterZ + Math.sin(angle) * radiusZ;
+    const h = 65 + (i % 5) * 13;
+    ridgeDummy.position.set(x, h / 2 - 2, z);
+    ridgeDummy.scale.set(105 + (i % 3) * 18, h, 95 + (i % 4) * 12);
+    ridgeDummy.rotation.y = angle;
+    ridgeDummy.updateMatrix();
+    ridges.setMatrixAt(i, ridgeDummy.matrix);
+  }
+  ridges.instanceMatrix.needsUpdate = true;
+  group.add(ridges);
+
+  // Atmósfera de Costa Azul.
+  scene.background = new THREE.Color(0x83c5ee);
+  scene.fog = new THREE.FogExp2(0x9bc9dc, 0.00072);
+
   return {
     group,
     road,
