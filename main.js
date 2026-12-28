@@ -142,8 +142,32 @@ for (let i = 0; i < 45; i++) {
 
 // MONOPLAZAS
 const car = crearAutoF1('ferrari');
-const rival = crearAutoF1('astonmartin');
-scene.add(car, rival);
+scene.add(car);
+
+// Parrilla de 20 coches: el jugador y 19 pilotos de IA.
+const equiposIA = [
+  'ferrari',
+  'redbull', 'redbull',
+  'mercedes', 'mercedes',
+  'mclaren', 'mclaren',
+  'astonmartin', 'astonmartin',
+  'alpine', 'alpine',
+  'williams', 'williams',
+  'rb', 'rb',
+  'sauber', 'sauber',
+  'haas', 'haas'
+];
+const rivalesIA = equiposIA.map((equipo, indice) => {
+  const autoIA = crearAutoF1(equipo);
+  autoIA.name = 'IA_' + equipo + '_' + (indice + 1);
+  scene.add(autoIA);
+  return {
+    auto: autoIA,
+    progreso: 0.015 + (indice + 1) * (14 / curve.getLength()),
+    velocidad: 25 + (indice % 5) * 1.7,
+    variacion: 0.92 + (indice % 4) * 0.045
+  };
+});
 
 const state = { speed: 0, yaw: 0, steer: 0, turbo: 100 };
 const keys = Object.create(null);
@@ -175,8 +199,13 @@ function resetCar() {
   state.speed = 0;
   state.steer = 0;
   car.rotation.set(0, state.yaw, 0);
-  rival.position.copy(curve.getPointAt(0.025));
-  rival.rotation.y = state.yaw;
+  rivalesIA.forEach((rival, indice) => {
+    rival.progreso = 0.015 + (indice + 1) * (14 / curve.getLength());
+    const punto = curve.getPointAt(rival.progreso % 1);
+    const tangente = curve.getTangentAt(rival.progreso % 1);
+    rival.auto.position.set(punto.x, 0, punto.z);
+    rival.auto.rotation.y = Math.atan2(-tangente.x, -tangente.z);
+  });
 }
 resetCar();
 
@@ -241,9 +270,16 @@ function update(dt) {
   }
   for (const wheel of car.userData.ruedasDelanteras) wheel.rotation.y = state.steer * 0.42;
 
-  // Rival de exhibición: permanece en la pista y sus ruedas giran suavemente.
-  for (const wheel of [...rival.userData.ruedasDelanteras, ...rival.userData.ruedasTraseras]) {
-    wheel.userData.neumatico.rotation.x -= 12 * dt / rival.userData.radioRueda;
+  // Los 19 rivales recorren la pista y animan sus neumáticos.
+  for (const rival of rivalesIA) {
+    rival.progreso = (rival.progreso + (rival.velocidad * rival.variacion * dt) / curve.getLength()) % 1;
+    const punto = curve.getPointAt(rival.progreso);
+    const tangente = curve.getTangentAt(rival.progreso);
+    rival.auto.position.set(punto.x, 0, punto.z);
+    rival.auto.rotation.y = Math.atan2(-tangente.x, -tangente.z);
+    for (const wheel of [...rival.auto.userData.ruedasDelanteras, ...rival.auto.userData.ruedasTraseras]) {
+      wheel.userData.neumatico.rotation.x -= rival.velocidad * rival.variacion * dt / rival.auto.userData.radioRueda;
+    }
   }
 
   car.userData.flapDRS.rotation.x = turboActive ? -0.35 : 0;
@@ -254,6 +290,8 @@ function update(dt) {
   gearElement.textContent = 'MARCHA ' + (state.speed < -0.5 ? 'R' : gear) +
     ' · ' + (turboActive ? 'DRS ACTIVO' : 'ARCADE');
   turboBar.style.width = state.turbo + '%';
+  const raceInfo = document.querySelector('#raceInfo');
+  if (raceInfo) raceInfo.textContent = 'PARRILLA · 20 PILOTOS · 19 IA';
 
   const behind = new THREE.Vector3(0, 5.2, 10.8).applyAxisAngle(worldUp, state.yaw);
   followPosition.copy(car.position).add(behind);
