@@ -171,6 +171,7 @@ export function createMonacoTrack(scene) {
     })
   );
   road.name = 'Monaco_GeoJSON_Asphalt';
+  road.position.y = 0.15;
   road.receiveShadow = true;
   group.add(road);
 
@@ -191,7 +192,7 @@ export function createMonacoTrack(scene) {
     const { center, tangent, lateral } = getFrameAtDistance(t);
     for (const side of [-1, 1]) {
       const p = center.clone().addScaledVector(lateral, side * (HALF_WIDTH + 0.35));
-      dummy.position.set(p.x, p.y + 0.12, p.z);
+      dummy.position.set(p.x, p.y + 0.27, p.z);
       dummy.rotation.set(0, Math.atan2(tangent.x, tangent.z), 0);
       dummy.updateMatrix();
       curbs.setMatrixAt(curbIndex, dummy.matrix);
@@ -333,21 +334,21 @@ export function createMonacoTrack(scene) {
   const terrainPositions = terrainGeometry.attributes.position;
   const terrainCenterX = -105;
   const terrainCenterZ = -470;
-  const portWaterHeight = -0.5;
+  const portWaterHeight = -1.5;
 
   for (let i = 0; i < terrainPositions.count; i++) {
     const x = terrainPositions.getX(i) + terrainCenterX;
     const z = terrainPositions.getZ(i) + terrainCenterZ;
     const nearest = nearestEnvironmentSample(x, z);
-    const localTrackY = nearest.sample.center.y - 0.15;
+    const localTrackY = nearest.sample.center.y - 0.45;
     const hillBlend = THREE.MathUtils.smoothstep(nearest.distance, 45, 260);
     const distantHillY = 5 + 24 * hillBlend;
     let y = THREE.MathUtils.lerp(localTrackY, distantHillY, hillBlend);
 
     // Zona baja del puerto: plataforma a nivel de muelle.
-    if (nearest.sample.u >= 0.50 && nearest.sample.u <= 0.85 && nearest.distance > 22) {
-      const portBlend = 1 - THREE.MathUtils.smoothstep(nearest.distance, 22, 95);
-      y = THREE.MathUtils.lerp(y, portWaterHeight, portBlend);
+    if (nearest.sample.u >= 0.50 && nearest.sample.u <= 0.85 && nearest.sample.lateral.dot(new THREE.Vector3(x - nearest.sample.center.x, 0, z - nearest.sample.center.z)) < 0 && nearest.distance > 10) {
+      const portBlend = 1 - THREE.MathUtils.smoothstep(nearest.distance, 10, 120);
+      y = THREE.MathUtils.lerp(y, portWaterHeight - 0.35, portBlend);
     }
     terrainPositions.setY(i, y);
   }
@@ -393,9 +394,9 @@ export function createMonacoTrack(scene) {
 
   // Puerto: agua brillante colocada en el lado exterior de la sección 0.50–0.85.
   const harborFrame = getFrameAtDistance(0.665);
-  const harborCenter = harborFrame.center.clone().addScaledVector(harborFrame.lateral, 178);
+  const harborCenter = harborFrame.center.clone().addScaledVector(harborFrame.lateral, -190);
   const harborAngle = Math.atan2(harborFrame.tangent.x, harborFrame.tangent.z);
-  const waterGeometry = new THREE.PlaneGeometry(410, 300, 1, 1);
+  const waterGeometry = new THREE.PlaneGeometry(1200, 1200, 1, 1);
   waterGeometry.rotateX(-Math.PI / 2);
   const water = new THREE.Mesh(
     waterGeometry,
@@ -416,18 +417,18 @@ export function createMonacoTrack(scene) {
 
   // Muelle de hormigón y tablones de madera, alineados con la costa.
   const quay = new THREE.Mesh(
-    new THREE.BoxGeometry(390, 1.15, 13),
+    new THREE.BoxGeometry(620, 1.15, 13),
     new THREE.MeshStandardMaterial({ color: 0xaaa69b, roughness: 0.9 })
   );
   quay.name = 'Monaco_Harbour_Quay';
-  quay.position.copy(harborCenter).addScaledVector(harborFrame.lateral, -18);
+  quay.position.copy(harborCenter).addScaledVector(harborFrame.lateral, 150);
   quay.position.y = 0.05;
   quay.rotation.y = harborAngle;
   quay.receiveShadow = true;
   group.add(quay);
 
   const dockDeck = new THREE.Mesh(
-    new THREE.BoxGeometry(360, 0.18, 8),
+    new THREE.BoxGeometry(600, 0.18, 8),
     new THREE.MeshStandardMaterial({ color: 0x79563a, roughness: 0.88 })
   );
   dockDeck.position.copy(quay.position);
@@ -436,7 +437,7 @@ export function createMonacoTrack(scene) {
   group.add(dockDeck);
 
   // Yates de lujo: cascos, cubiertas y cabinas mediante instancias.
-  const yachtCount = 6;
+  const yachtCount = 8;
   const yachtHull = new THREE.InstancedMesh(
     new THREE.BoxGeometry(25, 2.2, 6.2),
     new THREE.MeshStandardMaterial({ color: 0xf4f5f2, roughness: 0.34, metalness: 0.12 }),
@@ -454,12 +455,11 @@ export function createMonacoTrack(scene) {
   );
   const yachtDummy = new THREE.Object3D();
   for (let i = 0; i < yachtCount; i++) {
-    const along = (i - 2.5) * 43;
-    const x = harborCenter.x + harborFrame.tangent.x * along;
-    const z = harborCenter.z + harborFrame.tangent.z * along;
-    const y = portWaterHeight + 1.35;
-    const yaw = harborAngle + Math.PI / 2;
-    yachtDummy.position.set(x, y, z);
+    const u = 0.55 + (i / (yachtCount - 1)) * 0.23;
+    const frame = getFrameAtDistance(u);
+    const berth = frame.center.clone().addScaledVector(frame.lateral, -28);
+    const yaw = Math.atan2(frame.tangent.x, frame.tangent.z) + Math.PI / 2;
+    yachtDummy.position.set(berth.x, portWaterHeight + 1.35, berth.z);
     yachtDummy.rotation.set(0, yaw, 0);
     yachtDummy.scale.set(1, 1, 1);
     yachtDummy.updateMatrix();
@@ -515,7 +515,7 @@ export function createMonacoTrack(scene) {
   const buildingMaterial = new THREE.MeshStandardMaterial({
     map: architectureTexture, color: 0xffffff, roughness: 0.9
   });
-  const buildingCapacity = 90;
+  const buildingCapacity = 320;
   const buildings = new THREE.InstancedMesh(buildingGeometry, buildingMaterial, buildingCapacity);
   buildings.name = 'Monaco_Residential_Hotels_Instanced';
   const buildingColors = [0xf0e2c8, 0xd8c09a, 0xe9e4d8, 0xc98568, 0xb8795f, 0xd8c8ad];
@@ -533,7 +533,7 @@ export function createMonacoTrack(scene) {
       const lx = corners[i][0], lz = corners[i][1];
       const wx = x + lx * c + lz * s;
       const wz = z - lx * s + lz * c;
-      if (nearestEnvironmentSample(wx, wz).distance < 14) return false;
+      if (nearestEnvironmentSample(wx, wz).distance < 13.5) return false;
     }
     return true;
   }
@@ -554,22 +554,25 @@ export function createMonacoTrack(scene) {
     return true;
   }
 
-  // Hoteles y bloques escalonados a ambos lados de las subidas y bajadas.
-  const architectureZones = [
-    [0.05, 0.45], [0.85, 0.98]
-  ];
-  for (let zone = 0; zone < architectureZones.length; zone++) {
+  // Edificios densos en dos filas; se omite el lado marino derecho en el puerto.
+  const architectureZones = [[0.015, 0.49], [0.86, 0.995], [0.50, 0.85]];
+  for (let zone = 0; zone < architectureZones.length && buildingCount < buildingCapacity; zone++) {
     const [u0, u1] = architectureZones[zone];
-    for (let u = u0; u <= u1 && buildingCount < buildingCapacity; u += 0.027) {
+    const step = zone === 2 ? 0.012 : 0.009;
+    for (let u = u0; u <= u1 && buildingCount < buildingCapacity; u += step) {
       const frame = getFrameAtDistance(u);
       for (const side of [-1, 1]) {
-        const offset = 31 + ((Math.floor(u * 1000) % 3) * 12);
-        const p = frame.center.clone().addScaledVector(frame.lateral, side * offset);
-        const width = 13 + (Math.floor(u * 100) % 4) * 2;
-        const depth = 11 + (Math.floor(u * 70) % 3) * 2;
-        const height = 16 + (Math.floor(u * 900) % 4) * 5;
-        const yaw = Math.atan2(frame.tangent.x, frame.tangent.z) + side * 0.12;
-        addBuilding(p.x, p.z, width, depth, height, yaw, buildingColors[(Math.floor(u * 100) + zone) % buildingColors.length]);
+        if (zone === 2 && side === -1) continue; // lateral negativo = lado del mar
+        for (let row = 0; row < 2; row++) {
+          if (buildingCount >= buildingCapacity) break;
+          const offset = row === 0 ? 21 + ((Math.floor(u * 1000) % 3) * 1.4) : 48 + ((Math.floor(u * 700) % 4) * 2.1);
+          const p = frame.center.clone().addScaledVector(frame.lateral, side * offset);
+          const width = row === 0 ? 12 + (Math.floor(u * 100) % 4) * 1.7 : 16 + (Math.floor(u * 90) % 4) * 2;
+          const depth = row === 0 ? 10 + (Math.floor(u * 70) % 3) * 1.5 : 14 + (Math.floor(u * 60) % 3) * 2;
+          const height = row === 0 ? 17 + (Math.floor(u * 900) % 4) * 5 : 28 + (Math.floor(u * 800) % 5) * 6;
+          const yaw = Math.atan2(frame.tangent.x, frame.tangent.z) + side * 0.12;
+          addBuilding(p.x, p.z, width, depth, height, yaw, buildingColors[(Math.floor(u * 100) + row + zone) % buildingColors.length]);
+        }
       }
     }
   }
@@ -732,6 +735,140 @@ export function createMonacoTrack(scene) {
   }
   ridges.instanceMatrix.needsUpdate = true;
   group.add(ridges);
+
+
+  // TÚNEL: estructura continua siguiendo exactamente la curva entre u=0.41 y 0.50.
+  const tunnelStart = 0.41;
+  const tunnelEnd = 0.50;
+  const tunnelLength = curve.getLength() * (tunnelEnd - tunnelStart);
+  const tunnelSteps = Math.ceil(tunnelLength / 5.5);
+  const tunnelWallMaterial = new THREE.MeshStandardMaterial({ color: 0x34383b, roughness: 0.92 });
+  const tunnelRoofMaterial = new THREE.MeshStandardMaterial({ color: 0x252a2e, roughness: 0.96 });
+  const tunnelWalls = new THREE.InstancedMesh(new THREE.BoxGeometry(5.8, 6.5, 0.9), tunnelWallMaterial, tunnelSteps * 2);
+  const tunnelRoof = new THREE.InstancedMesh(new THREE.BoxGeometry(5.8, 0.9, 14.5), tunnelRoofMaterial, tunnelSteps);
+  const tunnelSeaColumns = new THREE.InstancedMesh(new THREE.BoxGeometry(0.9, 6.5, 0.9), tunnelWallMaterial, Math.max(1, Math.ceil(tunnelLength / 12)));
+  const tunnelLEDs = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(3.2, 0.16, 1.0),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 2.5, roughness: 0.25 }),
+    Math.max(1, Math.ceil(tunnelLength / 15))
+  );
+  const tunnelDummy = new THREE.Object3D();
+  let tunnelColumnIndex = 0;
+  let tunnelLedIndex = 0;
+  for (let i = 0; i < tunnelSteps; i++) {
+    const u = tunnelStart + (i + 0.5) / tunnelSteps * (tunnelEnd - tunnelStart);
+    const frame = getFrameAtDistance(u);
+    const yaw = Math.atan2(frame.tangent.x, frame.tangent.z);
+    for (const side of [-1, 1]) {
+      const wall = frame.center.clone().addScaledVector(frame.lateral, side * (HALF_WIDTH + 0.45));
+      tunnelDummy.position.set(wall.x, frame.center.y + 3.25, wall.z);
+      tunnelDummy.rotation.set(0, yaw, 0);
+      tunnelDummy.updateMatrix();
+      tunnelWalls.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), tunnelDummy.matrix);
+    }
+    tunnelDummy.position.set(frame.center.x, frame.center.y + 6.85, frame.center.z);
+    tunnelDummy.rotation.set(0, yaw, 0);
+    tunnelDummy.scale.set(1, 1, 1);
+    tunnelDummy.updateMatrix();
+    tunnelRoof.setMatrixAt(i, tunnelDummy.matrix);
+    if (i % Math.max(1, Math.round(12 / (tunnelLength / tunnelSteps))) === 0 && tunnelColumnIndex < tunnelSeaColumns.count) {
+      const seaSide = frame.center.clone().addScaledVector(frame.lateral, -HALF_WIDTH - 0.5);
+      tunnelDummy.position.set(seaSide.x, frame.center.y + 3.25, seaSide.z);
+      tunnelDummy.updateMatrix();
+      tunnelSeaColumns.setMatrixAt(tunnelColumnIndex++, tunnelDummy.matrix);
+    }
+    if (i % Math.max(1, Math.round(15 / (tunnelLength / tunnelSteps))) === 0 && tunnelLedIndex < tunnelLEDs.count) {
+      tunnelDummy.position.set(frame.center.x, frame.center.y + 6.35, frame.center.z);
+      tunnelDummy.scale.set(1, 1, 1);
+      tunnelDummy.updateMatrix();
+      tunnelLEDs.setMatrixAt(tunnelLedIndex++, tunnelDummy.matrix);
+    }
+  }
+  tunnelWalls.instanceMatrix.needsUpdate = true;
+  tunnelRoof.instanceMatrix.needsUpdate = true;
+  tunnelSeaColumns.count = tunnelColumnIndex;
+  tunnelLEDs.count = tunnelLedIndex;
+  tunnelSeaColumns.instanceMatrix.needsUpdate = true;
+  tunnelLEDs.instanceMatrix.needsUpdate = true;
+  group.add(tunnelWalls, tunnelRoof, tunnelSeaColumns, tunnelLEDs);
+
+  // Pórtico de salida/meta y semáforos rojos emisivos en u=0.
+  const startFrame = getFrameAtDistance(0);
+  const startYaw = Math.atan2(startFrame.tangent.x, startFrame.tangent.z);
+  const gantry = new THREE.Group();
+  gantry.name = 'Monaco_Start_Finish_Gantry';
+  const gantryMaterial = new THREE.MeshStandardMaterial({ color: 0x20262b, metalness: 0.75, roughness: 0.38 });
+  const gantryBeam = new THREE.Mesh(new THREE.BoxGeometry(15, 0.65, 0.55), gantryMaterial);
+  gantryBeam.position.y = 7.2;
+  gantry.add(gantryBeam);
+  for (const side of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.5, 7.2, 0.5), gantryMaterial);
+    leg.position.set(side * 7.1, 3.6, 0);
+    gantry.add(leg);
+  }
+  const redLampMaterial = new THREE.MeshStandardMaterial({ color: 0x5c0808, emissive: 0xff0000, emissiveIntensity: 2.8 });
+  for (let i = 0; i < 5; i++) {
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), redLampMaterial);
+    lamp.position.set(-1.6 + i * 0.8, 6.25, 0.34);
+    gantry.add(lamp);
+  }
+  gantry.position.set(startFrame.center.x, startFrame.center.y + 0.15, startFrame.center.z);
+  gantry.rotation.y = startYaw;
+  group.add(gantry);
+
+  // Líneas blancas de parrilla antes de la línea de meta.
+  const gridMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
+  const gridMarks = new THREE.InstancedMesh(new THREE.BoxGeometry(2.4, 0.035, 0.22), gridMaterial, 24);
+  const gridDummy = new THREE.Object3D();
+  let gridIndex = 0;
+  for (let row = 1; row <= 6; row++) {
+    const u = (1 - row * 8 / curve.getLength()) % 1;
+    const frame = getFrameAtDistance(u);
+    for (const side of [-1, 1]) {
+      gridDummy.position.copy(frame.center).addScaledVector(frame.lateral, side * 2.4);
+      gridDummy.position.y += 0.19;
+      gridDummy.rotation.y = Math.atan2(frame.tangent.x, frame.tangent.z);
+      gridDummy.updateMatrix();
+      gridMarks.setMatrixAt(gridIndex++, gridDummy.matrix);
+    }
+  }
+  gridMarks.count = gridIndex;
+  gridMarks.instanceMatrix.needsUpdate = true;
+  group.add(gridMarks);
+
+  // Catch fencing sobre los guardrails: postes y paños de malla translúcida.
+  const fenceStep = 4.5;
+  const fenceCount = Math.ceil(curve.getLength() / fenceStep) * 2;
+  const fencePosts = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.09, 3.2, 0.09),
+    new THREE.MeshStandardMaterial({ color: 0x657078, metalness: 0.75, roughness: 0.4 }),
+    fenceCount
+  );
+  const fencePanelMaterial = new THREE.MeshStandardMaterial({
+    color: 0x9baeb8, transparent: true, opacity: 0.22, metalness: 0.25,
+    roughness: 0.55, side: THREE.DoubleSide, depthWrite: false
+  });
+  const fencePanels = new THREE.InstancedMesh(new THREE.PlaneGeometry(fenceStep, 3.0), fencePanelMaterial, fenceCount);
+  const fenceDummy = new THREE.Object3D();
+  let fenceIndex = 0;
+  for (let i = 0; i < Math.ceil(curve.getLength() / fenceStep); i++) {
+    const frame = getFrameAtDistance(i * fenceStep / curve.getLength());
+    const yaw = Math.atan2(frame.tangent.x, frame.tangent.z);
+    for (const side of [-1, 1]) {
+      const edge = frame.center.clone().addScaledVector(frame.lateral, side * (HALF_WIDTH + 0.15));
+      fenceDummy.position.set(edge.x, frame.center.y + 2.65, edge.z);
+      fenceDummy.rotation.set(0, yaw, 0);
+      fenceDummy.updateMatrix();
+      fencePosts.setMatrixAt(fenceIndex, fenceDummy.matrix);
+      fenceDummy.position.y = frame.center.y + 2.35;
+      fenceDummy.updateMatrix();
+      fencePanels.setMatrixAt(fenceIndex, fenceDummy.matrix);
+      fenceIndex++;
+    }
+  }
+  fencePosts.instanceMatrix.needsUpdate = true;
+  fencePanels.instanceMatrix.needsUpdate = true;
+  group.add(fencePosts, fencePanels);
 
   // Atmósfera de Costa Azul.
   scene.background = new THREE.Color(0x83c5ee);
