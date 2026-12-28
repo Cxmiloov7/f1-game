@@ -515,32 +515,46 @@ function update(dt) {
   const right = keys.d || keys.arrowright;
   const turboActive = Boolean(keys[' '] && state.turbo > 0);
 
+  // FÍSICA DE CONDUCCIÓN: aceleración, frenada, resistencia y dirección tipo F1.
+  // Se conservan las velocidades/unidades actuales para no alterar la escala del circuito.
   const maxSpeed = turboActive ? 48 : 34;
-  if (forward) state.speed += (turboActive ? 29 : 19) * dt;
-  if (backward) {
-    if (state.speed > 1) state.speed -= 35 * dt;
-    else state.speed -= 12 * dt;
-  }
-  if (!forward && !backward) {
-    state.speed *= Math.pow(0.982, dt * 60);
-    // Elimina el pequeño movimiento residual cuando el coche ya está detenido.
+  const maxReverseSpeed = 8;
+  const engineAcceleration = turboActive ? 25 : 17;
+  const brakeDeceleration = 31;
+
+  // Acelerar y frenar a la vez aplica freno, como en un monoplaza real.
+  if (backward && state.speed > 0.15) {
+    state.speed = Math.max(0, state.speed - brakeDeceleration * dt);
+  } else if (forward && state.speed < -0.15) {
+    state.speed = Math.min(0, state.speed + brakeDeceleration * dt);
+  } else if (forward) {
+    state.speed += engineAcceleration * dt;
+  } else if (backward) {
+    state.speed -= (state.speed > 0 ? brakeDeceleration : 10) * dt;
+  } else {
+    // Resistencia aerodinámica (crece con la velocidad) y rodadura.
+    const drag = 0.0019 * state.speed * Math.abs(state.speed) + 0.42 * state.speed;
+    state.speed -= drag * dt;
     if (Math.abs(state.speed) < 0.08) state.speed = 0;
   }
-  state.speed = THREE.MathUtils.clamp(state.speed, -10, maxSpeed);
+  state.speed = THREE.MathUtils.clamp(state.speed, -maxReverseSpeed, maxSpeed);
 
   if (turboActive) state.turbo = Math.max(0, state.turbo - 27 * dt);
   else state.turbo = Math.min(100, state.turbo + 11 * dt);
 
-  // Solo una dirección puede estar activa a la vez.
+  // Dirección progresiva: más ángulo a baja velocidad y menos a alta velocidad.
   const targetSteer = left === right ? 0 : (left ? 1 : -1);
-  // Dirección intermedia: más controlada que la versión anterior.
-  state.steer = THREE.MathUtils.damp(state.steer, targetSteer, 8.5, dt);
-  const speedFactor = THREE.MathUtils.clamp(Math.abs(state.speed) / 34, 0.12, 1);
-  const steeringSensitivity = THREE.MathUtils.lerp(1.9, 0.78, speedFactor);
-  // El volante puede moverse en parado, pero el chasis solo cambia de rumbo
-  // cuando el monoplaza realmente está avanzando o retrocediendo.
-  if (Math.abs(state.speed) > 0.5) {
-    state.yaw += state.steer * steeringSensitivity * dt * Math.sign(state.speed);
+  state.steer = THREE.MathUtils.damp(state.steer, targetSteer, 6.5, dt);
+  const speedFactor = THREE.MathUtils.clamp(Math.abs(state.speed) / maxSpeed, 0, 1);
+  const maxFrontWheelAngle = THREE.MathUtils.lerp(0.46, 0.14, speedFactor);
+  const frontWheelAngle = state.steer * maxFrontWheelAngle;
+
+  // Modelo bicicleta: la velocidad y el ángulo de las ruedas delanteras
+  // determinan la velocidad real de giro del chasis. En parado no hay giro.
+  const wheelbase = 3.55;
+  if (Math.abs(state.speed) > 0.12) {
+    const yawRate = (state.speed / wheelbase) * Math.tan(frontWheelAngle);
+    state.yaw += yawRate * dt;
   }
 
   const direction = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
@@ -589,7 +603,7 @@ function update(dt) {
       }
     });
   }
-  for (const wheel of car.userData.ruedasDelanteras) wheel.rotation.y = state.steer * 0.42;
+  for (const wheel of car.userData.ruedasDelanteras) wheel.rotation.y = frontWheelAngle;
 
   // Los 19 rivales recorren la pista y animan sus neumáticos.
   for (const rival of rivalesIA) {
