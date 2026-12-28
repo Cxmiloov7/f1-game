@@ -494,16 +494,29 @@ export function createMonacoTrack(scene) {
       architectureCtx.fillRect(x - 5, y - 5, 65, 63);
       architectureCtx.fillStyle = '#354e60';
       architectureCtx.fillRect(x, y, 55, 52);
-      architectureCtx.fillStyle = 'rgba(174,214,230,0.58)';
+      // Ventanas con algunas luces cálidas encendidas.
+      const lit = ((row * 5 + col * 3) % 4) === 0;
+      architectureCtx.fillStyle = lit ? '#ffd78a' : 'rgba(174,214,230,0.58)';
       architectureCtx.fillRect(x + 4, y + 4, 21, 19);
+      architectureCtx.fillStyle = lit && col % 2 ? '#f7c46b' : 'rgba(174,214,230,0.58)';
       architectureCtx.fillRect(x + 30, y + 4, 21, 19);
       architectureCtx.fillStyle = '#e9d8bd';
       architectureCtx.fillRect(x + 26, y, 4, 52);
       architectureCtx.fillRect(x, y + 25, 55, 4);
+      // Persianas laterales y repisas de piedra.
+      architectureCtx.fillStyle = '#9a7655';
+      architectureCtx.fillRect(x - 5, y + 1, 5, 25);
+      architectureCtx.fillRect(x + 55, y + 1, 5, 25);
       architectureCtx.fillStyle = '#f2e5ce';
       architectureCtx.fillRect(x - 7, y + 52, 69, 5);
+      // Barandilla metálica del balcón.
+      architectureCtx.fillStyle = '#4c5150';
+      architectureCtx.fillRect(x - 7, y + 58, 69, 3);
+      for (let rail = 0; rail < 8; rail++) {
+        architectureCtx.fillRect(x - 6 + rail * 9, y + 56, 1.5, 8);
+      }
       architectureCtx.fillStyle = '#81664f';
-      architectureCtx.fillRect(x - 8, y + 58, 71, 4);
+      architectureCtx.fillRect(x - 8, y + 65, 71, 4);
     }
   }
   const architectureTexture = new THREE.CanvasTexture(architectureCanvas);
@@ -518,7 +531,7 @@ export function createMonacoTrack(scene) {
   const buildingCapacity = 320;
   const buildings = new THREE.InstancedMesh(buildingGeometry, buildingMaterial, buildingCapacity);
   buildings.name = 'Monaco_Residential_Hotels_Instanced';
-  const buildingColors = [0xf0e2c8, 0xd8c09a, 0xe9e4d8, 0xc98568, 0xb8795f, 0xd8c8ad];
+  // Tres familias cromáticas: crema, ocre cálido y terracota (con variaciones por instancia).\n  const buildingColors = [0xf0e2c8, 0xf6ead5, 0xd8a96f, 0xc99155, 0xc98568, 0xb8795f];
   let buildingCount = 0;
 
   // Regla anticolisión: centro y cuatro esquinas deben estar a >=14 m.
