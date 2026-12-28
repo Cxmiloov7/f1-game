@@ -520,13 +520,12 @@ function update(dt) {
   if (turboActive) state.turbo = Math.max(0, state.turbo - 27 * dt);
   else state.turbo = Math.min(100, state.turbo + 11 * dt);
 
-  const targetSteer = (left ? 1 : 0) - (right ? 1 : 0);
-  // Dirección más ágil para negociar curvas cerradas sin perder control.
-  state.steer = THREE.MathUtils.damp(state.steer, targetSteer, 12, dt);
+  // Solo una dirección puede estar activa a la vez.
+  const targetSteer = left === right ? 0 : (left ? 1 : -1);
+  // Dirección intermedia: más controlada que la versión anterior.
+  state.steer = THREE.MathUtils.damp(state.steer, targetSteer, 8.5, dt);
   const speedFactor = THREE.MathUtils.clamp(Math.abs(state.speed) / 34, 0.12, 1);
-  // A baja velocidad permite girar bastante; a alta velocidad mantiene
-  // una respuesta firme, pero con más ángulo que la configuración anterior.
-  const steeringSensitivity = THREE.MathUtils.lerp(2.5, 1.15, speedFactor);
+  const steeringSensitivity = THREE.MathUtils.lerp(1.9, 0.78, speedFactor);
   state.yaw += state.steer * steeringSensitivity * dt * Math.sign(state.speed || 1);
 
   const direction = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
