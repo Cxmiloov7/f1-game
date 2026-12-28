@@ -208,8 +208,8 @@ const monacoElevations = [
   0.85, 0.7, 0.4, 0.15, 0, 0.1, 0.35, 0.65, 0.9, 1.0,
   0.8, 0.55, 0.3, 0.2, 0.35, 0.6, 0.85, 0.7, 0.4, 0.15
 ];
-const monacoControlPoints3D = monacoControlPoints.map((point, index) =>
-  new THREE.Vector3(point.x, monacoElevations[index] || 0, point.z)
+const monacoControlPoints3D = monacoControlPoints.map(([x, _y, z], index) =>
+  new THREE.Vector3(x, monacoElevations[index] || 0, z)
 );
 monacoControlPoints.splice(0, monacoControlPoints.length, ...monacoControlPoints3D);
 const curve = new THREE.CatmullRomCurve3(monacoControlPoints, true, 'centripetal');
@@ -227,7 +227,7 @@ function crearMallaExtruidaSpline(path, width, y, material, samples = 700) {
     const side = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
     const left = point.clone().addScaledVector(side, width * 0.5);
     const right = point.clone().addScaledVector(side, -width * 0.5);
-    vertices.push(left.x, y, left.z, right.x, y, right.z);
+    vertices.push(left.x, point.y + y, left.z, right.x, point.y + y, right.z);
     uvs.push(t * 28, 0, t * 28, 1);
     if (i < samples) {
       const n = i * 2;
@@ -548,6 +548,21 @@ function update(dt) {
 
   const direction = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
   car.position.addScaledVector(direction, state.speed * dt);
+  // Interpolar la altura de la pista más cercana para mantener el coche sobre las pendientes.
+  let nearestT = 0;
+  let nearestDistanceSq = Infinity;
+  for (let sample = 0; sample < 240; sample++) {
+    const t = sample / 240;
+    const samplePoint = curve.getPointAt(t);
+    const dx = samplePoint.x - car.position.x;
+    const dz = samplePoint.z - car.position.z;
+    const distanceSq = dx * dx + dz * dz;
+    if (distanceSq < nearestDistanceSq) {
+      nearestDistanceSq = distanceSq;
+      nearestT = t;
+    }
+  }
+  car.position.y = curve.getPointAt(nearestT).y;
   car.rotation.y = state.yaw;
   car.rotation.z = THREE.MathUtils.damp(car.rotation.z, -state.steer * speedFactor * 0.055, 5, dt);
 
