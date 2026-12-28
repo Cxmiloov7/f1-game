@@ -649,6 +649,52 @@ export function createMonacoTrack(scene) {
   palmLeaves.castShadow = true;
   group.add(palmTrunks, palmLeaves);
 
+  // Consulta de colisión para main.js.
+  // Busca el punto más cercano en XZ y mantiene el coche dentro del borde
+  // interior del guardrail, descontando la semianchura del vehículo.
+  function getNearestTrackPoint(position) {
+    let nearestT = 0;
+    let nearestDistanceSq = Infinity;
+    const collisionSamples = 1440;
+
+    for (let i = 0; i < collisionSamples; i++) {
+      const t = i / collisionSamples;
+      const point = curve.getPointAt(t);
+      const dx = position.x - point.x;
+      const dz = position.z - point.z;
+      const distanceSq = dx * dx + dz * dz;
+
+      if (distanceSq < nearestDistanceSq) {
+        nearestDistanceSq = distanceSq;
+        nearestT = t;
+      }
+    }
+
+    const center = curve.getPointAt(nearestT);
+    const tangent = curve.getTangentAt(nearestT).normalize();
+    const lateral = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+    const offset = new THREE.Vector3(
+      position.x - center.x,
+      0,
+      position.z - center.z
+    ).dot(lateral);
+
+    return {
+      t: nearestT,
+      point: center,
+      tangent,
+      lateral,
+      distance: Math.sqrt(nearestDistanceSq),
+      lateralDistance: offset
+    };
+  }
+
+  function isOutsideBarrier(position, vehicleHalfWidth = 1.05) {
+    const nearest = getNearestTrackPoint(position);
+    const barrierInnerEdge = HALF_WIDTH;
+    return Math.abs(nearest.lateralDistance) + vehicleHalfWidth > barrierInnerEdge;
+  }
+
   return {
     group,
     road,
@@ -656,7 +702,9 @@ export function createMonacoTrack(scene) {
     trackWidth: TRACK_WIDTH,
     halfWidth: HALF_WIDTH,
     leftGuardrail,
-    rightGuardrail
+    rightGuardrail,
+    getNearestTrackPoint,
+    isOutsideBarrier
   };
 }
 
