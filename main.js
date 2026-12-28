@@ -443,13 +443,14 @@ function resetCar() {
   state.yaw = Math.atan2(-tangent.x, -tangent.z);
   state.speed = 0;
   state.steer = 0;
-  car.rotation.set(0, state.yaw, 0);
+  applyTrackOrientation(car, 0.015, state.yaw);
   rivalesIA.forEach((rival, indice) => {
     rival.progreso = 0.015 + (indice + 1) * (14 / curve.getLength());
     const punto = curve.getPointAt(rival.progreso % 1);
     const tangente = curve.getTangentAt(rival.progreso % 1);
     rival.auto.position.set(punto.x, punto.y + TRACK_SURFACE_OFFSET, punto.z);
-    rival.auto.rotation.y = Math.atan2(-tangente.x, -tangente.z);
+    const rivalYaw = Math.atan2(-tangente.x, -tangente.z);
+    applyTrackOrientation(rival.auto, rival.progreso % 1, rivalYaw);
   });
 }
 resetCar();
@@ -458,6 +459,29 @@ const clock = new THREE.Clock();
 const followPosition = new THREE.Vector3();
 const lookPosition = new THREE.Vector3();
 const worldUp = new THREE.Vector3(0, 1, 0);
+
+// Orienta el monoplaza siguiendo la pendiente real de la spline.
+// El eje delantero del modelo apunta hacia -Z.
+function applyTrackOrientation(auto, t, yaw, bank = 0) {
+  const trackTangent = curve.getTangentAt((t + 1) % 1).normalize();
+  const horizontalLength = Math.hypot(trackTangent.x, trackTangent.z);
+  const forward = new THREE.Vector3(
+    -Math.sin(yaw) * horizontalLength,
+    trackTangent.y,
+    -Math.cos(yaw) * horizontalLength
+  ).normalize();
+
+  const right = new THREE.Vector3().crossVectors(forward, worldUp).normalize();
+  if (right.lengthSq() < 1e-8) right.set(1, 0, 0);
+  const up = new THREE.Vector3().crossVectors(right, forward).normalize();
+  const basis = new THREE.Matrix4().makeBasis(right, up, forward.clone().negate());
+  auto.quaternion.setFromRotationMatrix(basis);
+
+  // Balanceo suave al girar, aplicado en el eje longitudinal local.
+  auto.quaternion.multiply(
+    new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), bank)
+  );
+}
 
 function animateWheels(auto, speed, steering = 0) {
   const allWheels = [
@@ -529,8 +553,14 @@ function update(dt) {
   // Ajuste vertical continuo en cada frame: las ruedas permanecen apoyadas
   // sobre el asfalto tanto al subir como al bajar, sin caída/teletransporte.
   car.position.y = nearestTrack.point.y + TRACK_SURFACE_OFFSET;
-  car.rotation.y = state.yaw;
-  car.rotation.z = THREE.MathUtils.damp(car.rotation.z, -state.steer * speedFactor * 0.055, 5, dt);
+  const bankAngle = THREE.MathUtils.damp(
+    car.userData.bankAngle || 0,
+    -state.steer * speedFactor * 0.055,
+    5,
+    dt
+  );
+  car.userData.bankAngle = bankAngle;
+  applyTrackOrientation(car, nearestT, state.yaw, bankAngle);
 
   for (const wheel of [...car.userData.ruedasDelanteras, ...car.userData.ruedasTraseras]) {
     wheel.userData.neumatico.rotation.x -= state.speed * dt / car.userData.radioRueda;
@@ -548,7 +578,8 @@ function update(dt) {
     const punto = curve.getPointAt(rival.progreso);
     const tangente = curve.getTangentAt(rival.progreso);
     rival.auto.position.set(punto.x, punto.y + TRACK_SURFACE_OFFSET, punto.z);
-    rival.auto.rotation.y = Math.atan2(-tangente.x, -tangente.z);
+    const rivalYaw = Math.atan2(-tangente.x, -tangente.z);
+    applyTrackOrientation(rival.auto, rival.progreso, rivalYaw);
     for (const wheel of [...rival.auto.userData.ruedasDelanteras, ...rival.auto.userData.ruedasTraseras]) {
       wheel.userData.neumatico.rotation.x -= rival.velocidad * rival.variacion * dt / rival.auto.userData.radioRueda;
     }
