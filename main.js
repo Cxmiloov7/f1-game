@@ -521,7 +521,11 @@ function update(dt) {
     if (state.speed > 1) state.speed -= 35 * dt;
     else state.speed -= 12 * dt;
   }
-  if (!forward && !backward) state.speed *= Math.pow(0.982, dt * 60);
+  if (!forward && !backward) {
+    state.speed *= Math.pow(0.982, dt * 60);
+    // Elimina el pequeño movimiento residual cuando el coche ya está detenido.
+    if (Math.abs(state.speed) < 0.08) state.speed = 0;
+  }
   state.speed = THREE.MathUtils.clamp(state.speed, -10, maxSpeed);
 
   if (turboActive) state.turbo = Math.max(0, state.turbo - 27 * dt);
@@ -533,7 +537,11 @@ function update(dt) {
   state.steer = THREE.MathUtils.damp(state.steer, targetSteer, 8.5, dt);
   const speedFactor = THREE.MathUtils.clamp(Math.abs(state.speed) / 34, 0.12, 1);
   const steeringSensitivity = THREE.MathUtils.lerp(1.9, 0.78, speedFactor);
-  state.yaw += state.steer * steeringSensitivity * dt * Math.sign(state.speed || 1);
+  // El volante puede moverse en parado, pero el chasis solo cambia de rumbo
+  // cuando el monoplaza realmente está avanzando o retrocediendo.
+  if (Math.abs(state.speed) > 0.5) {
+    state.yaw += state.steer * steeringSensitivity * dt * Math.sign(state.speed);
+  }
 
   const direction = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
   const previousCarPosition = car.position.clone();
