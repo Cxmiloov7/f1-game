@@ -3,8 +3,8 @@ import { crearAutoF1 } from './autoF1.js';
 
 // ESCENA
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x8eb8d4);
-scene.fog = new THREE.Fog(0x8eb8d4, 95, 260);
+scene.background = new THREE.Color(0x78b6df);
+scene.fog = new THREE.Fog(0x9bc8df, 145, 330);
 
 const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 500);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -18,8 +18,8 @@ renderer.toneMappingExposure = 1.12;
 document.body.appendChild(renderer.domElement);
 
 // ILUMINACIÓN
-scene.add(new THREE.HemisphereLight(0xe8f5ff, 0x40513b, 2));
-const sun = new THREE.DirectionalLight(0xffffff, 3.1);
+scene.add(new THREE.HemisphereLight(0xffedcf, 0x40513b, 2.15));
+const sun = new THREE.DirectionalLight(0xffe0b0, 3.35);
 sun.position.set(-35, 55, 25);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -446,7 +446,7 @@ for (let i = 0; i < 420; i++) {
       curbMaterials[Math.floor(i / 2) % 2]
     );
     curb.position.copy(point).addScaledVector(side, sign * 7.25);
-    curb.position.y = 0.09;
+    curb.position.y = point.y + 0.09;
     curb.rotation.y = Math.atan2(tangent.x, tangent.z);
     curb.receiveShadow = true;
     trackGroup.add(curb);
@@ -468,10 +468,195 @@ for (let i = 0; i < 180; i++) {
       barrierMaterial
     );
     barrier.position.copy(point).addScaledVector(side, sign * 8.35);
-    barrier.position.y = 0.48;
+    barrier.position.y = point.y + 0.48;
     barrier.rotation.y = Math.atan2(tangent.x, tangent.z);
     barrier.castShadow = true;
     trackGroup.add(barrier);
+  }
+}
+
+
+// DETALLES URBANOS DE MÓNACO: líneas, desgaste, vallas y túnel.
+const edgeLineMaterial = new THREE.MeshStandardMaterial({ color: 0xf2e9c9, roughness: 0.75 });
+const yellowLineMaterial = new THREE.MeshStandardMaterial({ color: 0xe5c64d, roughness: 0.8 });
+function crearLineaBorde(signo, material, offset, ancho = 0.13) {
+  const points = [];
+  const indices = [];
+  const count = 700;
+  for (let i = 0; i <= count; i++) {
+    const t = i / count;
+    const p = curve.getPointAt(t);
+    const tangent = curve.getTangentAt(t).normalize();
+    const side = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+    const center = p.clone().addScaledVector(side, signo * offset);
+    points.push(center.x, p.y + 0.075, center.z);
+    points.push(center.x + side.x * ancho, p.y + 0.075, center.z + side.z * ancho);
+    if (i < count) {
+      const n = i * 2;
+      indices.push(n, n + 2, n + 1, n + 2, n + 3, n + 1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  g.setIndex(indices); g.computeVertexNormals();
+  trackGroup.add(new THREE.Mesh(g, material));
+}
+crearLineaBorde(-1, edgeLineMaterial, 6.68);
+crearLineaBorde(1, edgeLineMaterial, 6.68);
+crearLineaBorde(-1, yellowLineMaterial, 6.42, 0.07);
+
+// Marcas de frenada oscuras concentradas antes de horquillas y chicanes.
+const skidMaterial = new THREE.MeshBasicMaterial({ color: 0x17191b, transparent: true, opacity: 0.34, depthWrite: false });
+for (const zone of [0.16, 0.34, 0.51, 0.68, 0.91]) {
+  for (let lane = -1; lane <= 1; lane++) {
+    const p = curve.getPointAt(zone + lane * 0.002);
+    const tangent = curve.getTangentAt(zone).normalize();
+    const skid = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.012, 3.8 + Math.abs(lane) * 0.7), skidMaterial);
+    skid.position.set(p.x, p.y + 0.085, p.z);
+    skid.rotation.y = Math.atan2(tangent.x, tangent.z);
+    trackGroup.add(skid);
+  }
+}
+
+// Vallas de seguridad sobre los guardrails: postes y travesaños instanciados.
+const fencePostGeometry = new THREE.BoxGeometry(0.11, 2.15, 0.11);
+const fencePostMaterial = new THREE.MeshStandardMaterial({ color: 0x87939b, metalness: 0.72, roughness: 0.38 });
+const fencePosts = new THREE.InstancedMesh(fencePostGeometry, fencePostMaterial, 520);
+const fenceDummy = new THREE.Object3D();
+let fenceIndex = 0;
+for (let i = 0; i < 260; i++) {
+  const t = i / 260;
+  const p = curve.getPointAt(t);
+  const tangent = curve.getTangentAt(t).normalize();
+  const side = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+  for (const sign of [-1, 1]) {
+    fenceDummy.position.copy(p).addScaledVector(side, sign * 8.45);
+    fenceDummy.position.y = p.y + 1.55;
+    fenceDummy.rotation.set(0, Math.atan2(tangent.x, tangent.z), 0);
+    fenceDummy.updateMatrix();
+    fencePosts.setMatrixAt(fenceIndex++, fenceDummy.matrix);
+  }
+}
+fencePosts.instanceMatrix.needsUpdate = true;
+fencePosts.castShadow = true;
+trackGroup.add(fencePosts);
+
+// TÚNEL: bóveda continua, bocas de hormigón y luminarias cálidas en el techo.
+const tunnelStart = 0.465;
+const tunnelEnd = 0.565;
+const tunnelSamples = 70;
+const tunnelVertices = [];
+const tunnelIndices = [];
+const tunnelUvs = [];
+const archSegments = 16;
+for (let i = 0; i <= tunnelSamples; i++) {
+  const t = tunnelStart + (tunnelEnd - tunnelStart) * i / tunnelSamples;
+  const p = curve.getPointAt(t);
+  const tangent = curve.getTangentAt(t).normalize();
+  const side = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+  for (let j = 0; j <= archSegments; j++) {
+    const angle = Math.PI * j / archSegments;
+    const lateral = Math.cos(angle) * 7.1;
+    const height = 2.5 + Math.sin(angle) * 5.0;
+    const v = p.clone().addScaledVector(side, lateral);
+    tunnelVertices.push(v.x, p.y + height, v.z);
+    tunnelUvs.push(i / tunnelSamples * 5, j / archSegments);
+    if (i < tunnelSamples && j < archSegments) {
+      const a = i * (archSegments + 1) + j;
+      const b = a + archSegments + 1;
+      tunnelIndices.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+}
+const tunnelGeometry = new THREE.BufferGeometry();
+tunnelGeometry.setAttribute('position', new THREE.Float32BufferAttribute(tunnelVertices, 3));
+tunnelGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(tunnelUvs, 2));
+tunnelGeometry.setIndex(tunnelIndices); tunnelGeometry.computeVertexNormals();
+const tunnelMaterial = new THREE.MeshStandardMaterial({ color: 0x5a6068, roughness: 0.92, side: THREE.DoubleSide });
+const tunnelRoof = new THREE.Mesh(tunnelGeometry, tunnelMaterial);
+tunnelRoof.receiveShadow = true; trackGroup.add(tunnelRoof);
+const tunnelLightMaterial = new THREE.MeshStandardMaterial({ color: 0xffd99a, emissive: 0xffa94d, emissiveIntensity: 2.2 });
+for (let i = 0; i < 12; i++) {
+  const t = tunnelStart + 0.008 + i * (tunnelEnd - tunnelStart - 0.016) / 11;
+  const p = curve.getPointAt(t);
+  const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.12, 0.32), tunnelLightMaterial);
+  lamp.position.set(p.x, p.y + 7.25, p.z);
+  lamp.rotation.y = Math.atan2(curve.getTangentAt(t).x, curve.getTangentAt(t).z);
+  trackGroup.add(lamp);
+  if (i % 3 === 0) {
+    const glow = new THREE.PointLight(0xffc477, 1.5, 13, 2);
+    glow.position.set(p.x, p.y + 6.8, p.z);
+    trackGroup.add(glow);
+  }
+}
+const tunnelMouthMaterial = new THREE.MeshStandardMaterial({ color: 0x777b7c, roughness: 1 });
+for (const t of [tunnelStart, tunnelEnd]) {
+  const p = curve.getPointAt(t);
+  const tangent = curve.getTangentAt(t);
+  const mouth = new THREE.Mesh(new THREE.BoxGeometry(14.5, 7.4, 0.8), tunnelMouthMaterial);
+  mouth.position.set(p.x, p.y + 3.1, p.z);
+  mouth.rotation.y = Math.atan2(tangent.x, tangent.z);
+  trackGroup.add(mouth);
+}
+
+// Puerto estilizado: agua, yates y palmeras agrupadas en una zona fuera del asfalto.
+const sea = new THREE.Mesh(
+  new THREE.PlaneGeometry(92, 38),
+  new THREE.MeshPhysicalMaterial({ color: 0x167c9b, roughness: 0.19, metalness: 0.28, clearcoat: 0.9, clearcoatRoughness: 0.12 })
+);
+sea.rotation.x = -Math.PI / 2;
+sea.position.set(-17, -0.38, -39);
+scene.add(sea);
+const yachtHullMaterial = new THREE.MeshStandardMaterial({ color: 0xf0eee6, roughness: 0.32 });
+const yachtDeckMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.48 });
+for (let i = 0; i < 5; i++) {
+  const x = -49 + i * 14;
+  const z = -39 + (i % 2) * 5;
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.85, 2.2), yachtHullMaterial);
+  hull.position.set(x, 0.25, z); hull.rotation.y = i % 2 ? 0.12 : -0.08; scene.add(hull);
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.0, 1.8), yachtDeckMaterial);
+  deck.position.set(x + 0.2, 1.05, z); scene.add(deck);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 4.2, 6), yachtDeckMaterial);
+  mast.position.set(x - 0.8, 2.7, z); scene.add(mast);
+}
+
+// Tribunas compactas con módulos repetidos y público representado por instancias.
+const standBaseMaterial = new THREE.MeshStandardMaterial({ color: 0x263748, roughness: 0.9 });
+const crowdMaterial = new THREE.MeshStandardMaterial({ color: 0xd9d4c8, roughness: 1 });
+for (const t of [0.08, 0.73]) {
+  const p = curve.getPointAt(t);
+  const tangent = curve.getTangentAt(t).normalize();
+  const side = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+  const center = p.clone().addScaledVector(side, 17);
+  const stand = new THREE.Mesh(new THREE.BoxGeometry(12, 3.4, 5.5), standBaseMaterial);
+  stand.position.set(center.x, p.y + 1.7, center.z);
+  stand.rotation.y = Math.atan2(tangent.x, tangent.z); scene.add(stand);
+  const people = new THREE.InstancedMesh(new THREE.BoxGeometry(0.22, 0.48, 0.22), crowdMaterial, 110);
+  const dummy = new THREE.Object3D();
+  for (let n = 0; n < 110; n++) {
+    dummy.position.set(center.x + (Math.random() - 0.5) * 10, p.y + 3.65 + (n % 3) * 0.12, center.z + (Math.random() - 0.5) * 4.5);
+    dummy.updateMatrix(); people.setMatrixAt(n, dummy.matrix);
+  }
+  scene.add(people);
+}
+
+// Palmera mediterránea estilizada.
+const palmTrunkMaterial = new THREE.MeshStandardMaterial({ color: 0x806044, roughness: 1 });
+const palmLeafMaterial = new THREE.MeshStandardMaterial({ color: 0x267044, roughness: 0.95, side: THREE.DoubleSide });
+for (let i = 0; i < 18; i++) {
+  const t = (i / 18 + 0.035) % 1;
+  const p = curve.getPointAt(t);
+  const tangent = curve.getTangentAt(t);
+  const side = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+  const pos = p.clone().addScaledVector(side, (i % 2 ? -1 : 1) * 18);
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.25, 4.2, 7), palmTrunkMaterial);
+  trunk.position.set(pos.x, p.y + 2.1, pos.z); trunk.rotation.z = 0.08; scene.add(trunk);
+  for (let leaf = 0; leaf < 7; leaf++) {
+    const angle = leaf / 7 * Math.PI * 2;
+    const frond = new THREE.Mesh(new THREE.ConeGeometry(0.32, 3.4, 5), palmLeafMaterial);
+    frond.position.set(pos.x + Math.cos(angle) * 1.2, p.y + 4.25, pos.z + Math.sin(angle) * 1.2);
+    frond.rotation.z = Math.PI / 2.8;
+    frond.rotation.y = angle; scene.add(frond);
   }
 }
 
@@ -712,6 +897,7 @@ function update(dt) {
   state.yaw += state.steer * steeringSensitivity * speedFactor * dt * Math.sign(state.speed || 1);
 
   const direction = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
+  const previousCarPosition = car.position.clone();
   car.position.addScaledVector(direction, state.speed * dt);
   // Interpolar la altura de la pista más cercana para mantener el coche sobre las pendientes.
   let nearestT = 0;
@@ -726,6 +912,12 @@ function update(dt) {
       nearestDistanceSq = distanceSq;
       nearestT = t;
     }
+  }
+  // Colisión arcade con los límites laterales del asfalto (no atraviesa guardrails).
+  if (nearestDistanceSq > 6.25 * 6.25) {
+    car.position.x = previousCarPosition.x;
+    car.position.z = previousCarPosition.z;
+    state.speed *= -0.16;
   }
   car.position.y = curve.getPointAt(nearestT).y;
   car.rotation.y = state.yaw;
