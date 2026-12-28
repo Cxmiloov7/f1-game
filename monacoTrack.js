@@ -805,6 +805,137 @@ export function createMonacoTrack(scene) {
   lampHeads.instanceMatrix.needsUpdate = true;
   group.add(lampPosts, lampHeads);
 
+  // PROCEDURAL SCATTERING: vegetación mediterránea y rocas sobre las colinas.
+  // Distribución determinista, instanciada y con exclusión de pista, edificios y puerto.
+  let scatterSeed = 20261228;
+  const scatterRandom = () => {
+    scatterSeed = (scatterSeed * 1664525 + 1013904223) >>> 0;
+    return scatterSeed / 4294967296;
+  };
+  const scatterCapacity = 1250;
+  const scatterShrubs = new THREE.InstancedMesh(
+    new THREE.IcosahedronGeometry(1, 1),
+    new THREE.MeshStandardMaterial({ color: 0x426b3c, roughness: 1 }),
+    scatterCapacity
+  );
+  const scatterRocks = new THREE.InstancedMesh(
+    new THREE.DodecahedronGeometry(1, 0),
+    new THREE.MeshStandardMaterial({ color: 0x77736a, roughness: 1 }),
+    scatterCapacity
+  );
+  const scatterTreeTrunks = new THREE.InstancedMesh(
+    new THREE.CylinderGeometry(0.16, 0.25, 3.8, 6),
+    new THREE.MeshStandardMaterial({ color: 0x725239, roughness: 1 }),
+    scatterCapacity
+  );
+  const scatterTreeCrowns = new THREE.InstancedMesh(
+    new THREE.ConeGeometry(1.65, 5.8, 7),
+    new THREE.MeshStandardMaterial({ color: 0x315d3b, roughness: 1 }),
+    scatterCapacity
+  );
+  scatterShrubs.name = 'Monaco_Procedural_Scatter_Shrubs';
+  scatterRocks.name = 'Monaco_Procedural_Scatter_Rocks';
+  scatterTreeTrunks.name = 'Monaco_Procedural_Scatter_Tree_Trunks';
+  scatterTreeCrowns.name = 'Monaco_Procedural_Scatter_Tree_Crowns';
+
+  const scatterDummy = new THREE.Object3D();
+  let shrubCount = 0;
+  let rockCount = 0;
+  let treeCount = 0;
+  const scatterAttempts = 5200;
+
+  function getScatteredGroundHeight(x, z, nearest) {
+    const localTrackY = nearest.sample.center.y - 0.45;
+    const hillBlend = THREE.MathUtils.smoothstep(nearest.distance, 45, 260);
+    return THREE.MathUtils.lerp(localTrackY, 5 + 24 * hillBlend, hillBlend);
+  }
+
+  for (let attempt = 0; attempt < scatterAttempts; attempt++) {
+    const x = terrainCenterX + (scatterRandom() - 0.5) * (terrainWidth - 36);
+    const z = terrainCenterZ + (scatterRandom() - 0.5) * (terrainDepth - 36);
+    const nearest = nearestEnvironmentSample(x, z);
+
+    // Deja libres el circuito, los edificios, las palmeras y los espacios urbanos.
+    if (nearest.distance < 76 || nearest.distance > 315) continue;
+    const harborSide = nearest.sample.lateral.dot(
+      new THREE.Vector3(x - nearest.sample.center.x, 0, z - nearest.sample.center.z)
+    );
+    if (nearest.sample.u >= 0.50 && nearest.sample.u <= 0.85 && harborSide < 0) continue;
+
+    const groundY = getScatteredGroundHeight(x, z, nearest);
+    const roll = scatterRandom();
+
+    if (roll < 0.49 && shrubCount < scatterCapacity) {
+      const scale = 0.75 + scatterRandom() * 2.1;
+      scatterDummy.position.set(x, groundY + scale * 0.42, z);
+      scatterDummy.rotation.set(
+        (scatterRandom() - 0.5) * 0.35,
+        scatterRandom() * Math.PI * 2,
+        (scatterRandom() - 0.5) * 0.35
+      );
+      scatterDummy.scale.set(
+        scale * (0.8 + scatterRandom() * 0.55),
+        scale * (0.55 + scatterRandom() * 0.5),
+        scale * (0.8 + scatterRandom() * 0.55)
+      );
+      scatterDummy.updateMatrix();
+      scatterShrubs.setMatrixAt(shrubCount, scatterDummy.matrix);
+      scatterShrubs.setColorAt(shrubCount, new THREE.Color().setHSL(
+        0.27 + scatterRandom() * 0.07, 0.28 + scatterRandom() * 0.18, 0.22 + scatterRandom() * 0.12
+      ));
+      shrubCount++;
+    } else if (roll < 0.76 && rockCount < scatterCapacity) {
+      const scale = 0.55 + scatterRandom() * 2.4;
+      scatterDummy.position.set(x, groundY + scale * 0.34, z);
+      scatterDummy.rotation.set(
+        scatterRandom() * 0.45,
+        scatterRandom() * Math.PI * 2,
+        scatterRandom() * 0.45
+      );
+      scatterDummy.scale.set(
+        scale * (0.9 + scatterRandom() * 0.6),
+        scale * (0.45 + scatterRandom() * 0.4),
+        scale * (0.8 + scatterRandom() * 0.6)
+      );
+      scatterDummy.updateMatrix();
+      scatterRocks.setMatrixAt(rockCount, scatterDummy.matrix);
+      scatterRocks.setColorAt(rockCount, new THREE.Color().setHSL(
+        0.10, 0.035 + scatterRandom() * 0.045, 0.37 + scatterRandom() * 0.13
+      ));
+      rockCount++;
+    } else if (treeCount < 190) {
+      const scale = 0.8 + scatterRandom() * 1.25;
+      const yaw = scatterRandom() * Math.PI * 2;
+      scatterDummy.position.set(x, groundY + 1.9 * scale, z);
+      scatterDummy.rotation.set(0, yaw, 0);
+      scatterDummy.scale.set(scale, scale, scale);
+      scatterDummy.updateMatrix();
+      scatterTreeTrunks.setMatrixAt(treeCount, scatterDummy.matrix);
+
+      scatterDummy.position.y = groundY + 5.0 * scale;
+      scatterDummy.scale.set(scale, scale, scale);
+      scatterDummy.updateMatrix();
+      scatterTreeCrowns.setMatrixAt(treeCount, scatterDummy.matrix);
+      scatterTreeTrunks.setColorAt(treeCount, new THREE.Color(0x725239));
+      scatterTreeCrowns.setColorAt(treeCount, new THREE.Color().setHSL(
+        0.29 + scatterRandom() * 0.045, 0.32 + scatterRandom() * 0.16, 0.22 + scatterRandom() * 0.1
+      ));
+      treeCount++;
+    }
+  }
+
+  scatterShrubs.count = shrubCount;
+  scatterRocks.count = rockCount;
+  scatterTreeTrunks.count = treeCount;
+  scatterTreeCrowns.count = treeCount;
+  for (const instances of [scatterShrubs, scatterRocks, scatterTreeTrunks, scatterTreeCrowns]) {
+    instances.instanceMatrix.needsUpdate = true;
+    if (instances.instanceColor) instances.instanceColor.needsUpdate = true;
+    instances.castShadow = true;
+    instances.receiveShadow = true;
+  }
+  group.add(scatterShrubs, scatterRocks, scatterTreeTrunks, scatterTreeCrowns);
+
   // Montañas de fondo: silueta suave alrededor del perímetro del terreno.
   const ridgeMaterial = new THREE.MeshStandardMaterial({ color: 0x718b83, roughness: 1 });
   const ridgeGeometry = new THREE.ConeGeometry(1, 1, 7);
