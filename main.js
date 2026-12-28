@@ -16,7 +16,8 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// PCSS requiere leer la profundidad sin comparar para buscar bloqueadores.
+renderer.shadowMap.type = THREE.BasicShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
@@ -37,12 +38,80 @@ scene.add(new THREE.HemisphereLight(0xffedcf, 0x40513b, 2.15));
 const sun = new THREE.DirectionalLight(0xffe0b0, 3.35);
 sun.position.set(-35, 55, 25);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(3072, 3072);
+sun.shadow.bias = -0.00012;
+sun.shadow.normalBias = 0.025;
+sun.shadow.radius = 1.0;
 sun.shadow.camera.left = -90;
 sun.shadow.camera.right = 90;
 sun.shadow.camera.top = 90;
 sun.shadow.camera.bottom = -90;
 scene.add(sun);
+
+ 
+// PCSS (Percentage-Closer Soft Shadows): búsqueda de bloqueadores y filtro
+// variable según la separación entre el receptor y los objetos que proyectan sombra.
+const originalShadowChunk = THREE.ShaderChunk.shadowmap_pars_fragment;
+const pcssShaderHelpers = `
+  float pcssPackedDepth(sampler2D shadowMap, vec2 uv) {
+    return unpackRGBAToDepth(texture2D(shadowMap, uv));
+  }
+
+  vec2 pcssDiskSample(float index, float count) {
+    float angle = index * 2.39996323;
+    float radius = sqrt((index + 0.5) / count);
+    return vec2(cos(angle), sin(angle)) * radius;
+  }
+
+  float pcssShadow(sampler2D shadowMap, vec4 shadowCoord, vec2 shadowMapSize) {
+    vec2 uv = shadowCoord.xy / shadowCoord.w;
+    float receiverDepth = shadowCoord.z / shadowCoord.w;
+    vec2 texel = 1.0 / shadowMapSize;
+    float blockerSum = 0.0;
+    float blockerCount = 0.0;
+    const float SEARCH_RADIUS = 5.0;
+
+    for (int i = 0; i < 12; i++) {
+      vec2 offset = pcssDiskSample(float(i), 12.0) * texel * SEARCH_RADIUS;
+      float sampleDepth = pcssPackedDepth(shadowMap, uv + offset);
+      if (sampleDepth < receiverDepth - 0.0005) {
+        blockerSum += sampleDepth;
+        blockerCount += 1.0;
+      }
+    }
+
+    if (blockerCount < 0.5) return 1.0;
+
+    float averageBlocker = blockerSum / blockerCount;
+    float penumbra = max(receiverDepth - averageBlocker, 0.0) / max(averageBlocker, 0.0001);
+    float filterRadius = clamp(penumbra * 42.0, 1.25, 8.0);
+    float visibility = 0.0;
+
+    for (int j = 0; j < 16; j++) {
+      vec2 offset = pcssDiskSample(float(j), 16.0) * texel * filterRadius;
+      float sampleDepth = pcssPackedDepth(shadowMap, uv + offset);
+      visibility += step(receiverDepth - 0.0005, sampleDepth);
+    }
+
+    return visibility / 16.0;
+  }
+`;
+
+const shadowChunkStart = originalShadowChunk.lastIndexOf("float getShadow( sampler2D shadowMap");
+const frustumOpen = originalShadowChunk.indexOf("if ( frustumTest ) {", shadowChunkStart);
+if (shadowChunkStart < 0 || frustumOpen < 0) {
+  throw new Error("No se encontró la estructura de sombras compatible con Three.js r160.");
+}
+const frustumInsert = frustumOpen + "if ( frustumTest ) {".length;
+const pcssShadowChunk = originalShadowChunk.slice(0, frustumInsert) +
+  "\n\t\t\treturn pcssShadow( shadowMap, shadowCoord, shadowMapSize );\n" +
+  originalShadowChunk.slice(frustumInsert);
+const shadowDefine = "#ifdef USE_SHADOWMAP";
+if (!pcssShadowChunk.includes(shadowDefine)) throw new Error("No se encontró USE_SHADOWMAP.");
+THREE.ShaderChunk.shadowmap_pars_fragment = pcssShadowChunk.replace(
+  shadowDefine,
+  shadowDefine + "\n" + pcssShaderHelpers
+);
 
 // NUBES VOLUMÉTRICAS PROCEDURALES: capas de ruido animadas en un shader.
 // La geometría sigue a la cámara para mantener un cielo amplio sin crear
