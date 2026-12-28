@@ -266,6 +266,63 @@ function crearTerrenoConErosion(size = 129, droplets = 18000, maxSteps = 38) {
 
 const terrainResolution = 128;
 const terrainHeights = crearTerrenoConErosion(terrainResolution + 1);
+
+// TEXTURE SPLATTING: mezcla césped, tierra y roca según altura y pendiente.
+// El mapa se hornea en una CanvasTexture para conservar un material ligero en tiempo real.
+function crearTexturaSplatting(heights, resolution, textureSize = 512) {
+  const canvas = document.createElement('canvas');
+  canvas.width = textureSize;
+  canvas.height = textureSize;
+  const ctx = canvas.getContext('2d');
+  const image = ctx.createImageData(textureSize, textureSize);
+  let seed = 91273;
+  const random = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const sample = (x, z) => heights[
+    THREE.MathUtils.clamp(Math.round(z), 0, resolution) * (resolution + 1) +
+    THREE.MathUtils.clamp(Math.round(x), 0, resolution)
+  ];
+
+  for (let py = 0; py < textureSize; py++) {
+    for (let px = 0; px < textureSize; px++) {
+      const gx = (px / (textureSize - 1)) * resolution;
+      const gz = (py / (textureSize - 1)) * resolution;
+      const h = sample(gx, gz);
+      const dx = (sample(gx + 1, gz) - sample(gx - 1, gz)) * 0.5 * 2.1;
+      const dz = (sample(gx, gz + 1) - sample(gx, gz - 1)) * 0.5 * 2.1;
+      const slope = Math.hypot(dx, dz) * (resolution / 500);
+      const variation = (random() - 0.5) * 0.13;
+
+      // Tierra en zonas bajas/cauces erosionados y roca en pendientes pronunciadas.
+      const dirtWeight = THREE.MathUtils.smoothstep(0.34 - h + variation, -0.02, 0.24);
+      const rockWeight = THREE.MathUtils.smoothstep(slope + variation * 0.35, 0.045, 0.19);
+      const grassWeight = Math.max(0, 1 - dirtWeight * 0.82 - rockWeight);
+      const total = Math.max(0.0001, grassWeight + dirtWeight + rockWeight);
+      const weights = [grassWeight / total, dirtWeight / total, rockWeight / total];
+      const grass = [62, 111, 57];
+      const dirt = [132, 96, 62];
+      const rock = [112, 108, 101];
+      const i = (py * textureSize + px) * 4;
+      for (let channel = 0; channel < 3; channel++) {
+        const base = grass[channel] * weights[0] +
+          dirt[channel] * weights[1] + rock[channel] * weights[2];
+        image.data[i + channel] = THREE.MathUtils.clamp(base * (1 + variation), 0, 255);
+      }
+      image.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+  return texture;
+}
+const terrainSplatTexture = crearTexturaSplatting(terrainHeights, terrainResolution);
+
 const terrainGeometry = new THREE.PlaneGeometry(500, 500, terrainResolution, terrainResolution);
 const terrainPositions = terrainGeometry.attributes.position;
 for (let z = 0; z <= terrainResolution; z++) {
@@ -280,7 +337,7 @@ const ground = new THREE.Mesh(
   terrainGeometry,
   new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    map: grassTexture,
+    map: terrainSplatTexture,
     roughness: 1,
     displacementScale: 0
   })
