@@ -141,7 +141,7 @@ for (let i = 0; i < 45; i++) {
 }
 
 // MONOPLAZAS
-const car = crearAutoF1('ferrari');
+let car = crearAutoF1('ferrari');
 scene.add(car);
 
 // Parrilla de 20 coches: el jugador y 19 pilotos de IA.
@@ -169,7 +169,27 @@ const rivalesIA = equiposIA.map((equipo, indice) => {
   };
 });
 
-const state = { speed: 0, yaw: 0, steer: 0, turbo: 100 };
+
+const menu = document.querySelector('#menu');
+const teamSelect = document.querySelector('#teamSelect');
+const driverSelect = document.querySelector('#driverSelect');
+const circuitSelect = document.querySelector('#circuitSelect');
+document.querySelector('#startRace').addEventListener('click', () => {
+  const selectedTeam = teamSelect.value;
+  const selectedDriver = driverSelect.value;
+  const selectedCircuit = circuitSelect.value;
+
+  scene.remove(car);
+  car = crearAutoF1(selectedTeam);
+  car.name = 'Coche del jugador';
+  scene.add(car);
+  resetCar();
+
+  const status = document.querySelector('#status');
+  status.textContent = 'PILOTO ' + selectedDriver + ' · ' + selectedCircuit.toUpperCase();
+  menu.style.display = 'none';
+});
+\nconst state = { speed: 0, yaw: 0, steer: 0, turbo: 100 };
 const keys = Object.create(null);
 const speedElement = document.querySelector('#speed');
 const gearElement = document.querySelector('#gear');
