@@ -134,6 +134,61 @@ export function createMonacoTrack(scene) {
   ctx.fillRect(4, 0, 7, canvas.height);
   ctx.fillRect(canvas.width - 11, 0, 7, canvas.height);
 
+  // Detail maps del asfalto: grano fino en normales y variación de rugosidad.
+  const detailCanvas = document.createElement('canvas');
+  detailCanvas.width = detailCanvas.height = 256;
+  const detailCtx = detailCanvas.getContext('2d');
+  const detailImage = detailCtx.createImageData(256, 256);
+  let detailSeed = 58421;
+  const detailRandom = () => {
+    detailSeed = (detailSeed * 1664525 + 1013904223) >>> 0;
+    return detailSeed / 4294967296;
+  };
+  for (let i = 0; i < detailImage.data.length; i += 4) {
+    const grain = Math.floor(detailRandom() * 34);
+    detailImage.data[i] = detailImage.data[i + 1] = detailImage.data[i + 2] = 105 + grain;
+    detailImage.data[i + 3] = 255;
+  }
+  detailCtx.putImageData(detailImage, 0, 0);
+  const asphaltDetailSource = detailCtx.getImageData(0, 0, 256, 256).data;
+  const asphaltNormalCanvas = document.createElement('canvas');
+  asphaltNormalCanvas.width = asphaltNormalCanvas.height = 256;
+  const asphaltNormalCtx = asphaltNormalCanvas.getContext('2d');
+  const asphaltNormal = asphaltNormalCtx.createImageData(256, 256);
+  const asphaltRoughCanvas = document.createElement('canvas');
+  asphaltRoughCanvas.width = asphaltRoughCanvas.height = 256;
+  const asphaltRoughCtx = asphaltRoughCanvas.getContext('2d');
+  const asphaltRough = asphaltRoughCtx.createImageData(256, 256);
+  for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 256; x++) {
+      const i = (y * 256 + x) * 4;
+      const left = asphaltDetailSource[(y * 256 + Math.max(0, x - 1)) * 4] / 255;
+      const right = asphaltDetailSource[(y * 256 + Math.min(255, x + 1)) * 4] / 255;
+      const up = asphaltDetailSource[(Math.max(0, y - 1) * 256 + x) * 4] / 255;
+      const down = asphaltDetailSource[(Math.min(255, y + 1) * 256 + x) * 4] / 255;
+      const nx = (left - right) * 1.8;
+      const ny = (up - down) * 1.8;
+      const len = Math.hypot(nx, ny, 1);
+      asphaltNormal.data[i] = (nx / len * 0.5 + 0.5) * 255;
+      asphaltNormal.data[i + 1] = (ny / len * 0.5 + 0.5) * 255;
+      asphaltNormal.data[i + 2] = (1 / len * 0.5 + 0.5) * 255;
+      asphaltNormal.data[i + 3] = 255;
+      const rough = 190 + Math.floor(detailRandom() * 55);
+      asphaltRough.data[i] = asphaltRough.data[i + 1] = asphaltRough.data[i + 2] = rough;
+      asphaltRough.data[i + 3] = 255;
+    }
+  }
+  asphaltNormalCtx.putImageData(asphaltNormal, 0, 0);
+  asphaltRoughCtx.putImageData(asphaltRough, 0, 0);
+  const asphaltNormalMap = new THREE.CanvasTexture(asphaltNormalCanvas);
+  const asphaltRoughnessMap = new THREE.CanvasTexture(asphaltRoughCanvas);
+  for (const texture of [asphaltNormalMap, asphaltRoughnessMap]) {
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(2, 18);
+    texture.colorSpace = THREE.NoColorSpace;
+    texture.anisotropy = 8;
+  }
+
   const asphaltTexture = new THREE.CanvasTexture(canvas);
   asphaltTexture.colorSpace = THREE.SRGBColorSpace;
   asphaltTexture.wrapS = THREE.ClampToEdgeWrapping;
@@ -164,7 +219,7 @@ export function createMonacoTrack(scene) {
   const road = new THREE.Mesh(
     roadGeometry,
     new THREE.MeshPhysicalMaterial({
-      map: asphaltTexture, roughness: 0.91, metalness: 0.015,
+      map: asphaltTexture, normalMap: asphaltNormalMap, normalScale: new THREE.Vector2(0.12, 0.12), roughnessMap: asphaltRoughnessMap, roughness: 0.91, metalness: 0.015,
       clearcoat: 0.025, clearcoatRoughness: 0.82,
       envMapIntensity: 0.55, side: THREE.DoubleSide
     })
