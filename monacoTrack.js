@@ -195,7 +195,7 @@ export function createMonacoTrack(scene) {
       dummy.rotation.set(0, Math.atan2(tangent.x, tangent.z), 0);
       dummy.updateMatrix();
       curbs.setMatrixAt(curbIndex, dummy.matrix);
-      curbs.setColorAt(curbIndex, (Math.floor(i / 3) % 2) ? 0xffffff : 0xd62832);
+      curbs.setColorAt(curbIndex, new THREE.Color((Math.floor(i / 3) % 2) ? 0xffffff : 0xd62832));
       curbIndex++;
     }
   }
