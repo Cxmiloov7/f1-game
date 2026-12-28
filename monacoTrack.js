@@ -95,7 +95,7 @@ export function createMonacoTrack(scene) {
   curve.arcLengthDivisions = 12000;
   curve.updateArcLengths();
 
-  const TRACK_WIDTH = 11;
+  const TRACK_WIDTH = 13.5; // Ancho ampliado para una pista F1 más realista.
   const HALF_WIDTH = TRACK_WIDTH / 2;
   const SAMPLE_COUNT = 4200;
   const UP = new THREE.Vector3(0, 1, 0);
@@ -966,7 +966,7 @@ export function createMonacoTrack(scene) {
   const tunnelWallMaterial = new THREE.MeshStandardMaterial({ color: 0x34383b, roughness: 0.92 });
   const tunnelRoofMaterial = new THREE.MeshStandardMaterial({ color: 0x252a2e, roughness: 0.96 });
   const tunnelWalls = new THREE.InstancedMesh(new THREE.BoxGeometry(5.8, 6.5, 0.9), tunnelWallMaterial, tunnelSteps * 2);
-  const tunnelRoof = new THREE.InstancedMesh(new THREE.BoxGeometry(5.8, 0.9, 14.5), tunnelRoofMaterial, tunnelSteps);
+  const tunnelRoof = new THREE.InstancedMesh(new THREE.BoxGeometry(5.8, 0.9, TRACK_WIDTH + 3.5), tunnelRoofMaterial, tunnelSteps);
   const tunnelSeaColumns = new THREE.InstancedMesh(new THREE.BoxGeometry(0.9, 6.5, 0.9), tunnelWallMaterial, Math.max(1, Math.ceil(tunnelLength / 12)));
   const tunnelLEDs = new THREE.InstancedMesh(
     new THREE.BoxGeometry(3.2, 0.16, 1.0),
