@@ -141,7 +141,7 @@ export function createMonacoTrack(scene) {
   const curbGeometry = new THREE.BoxGeometry(0.72, 0.18, 1.05);
   const curbRed = new THREE.MeshStandardMaterial({ color: 0xd92732, roughness: 0.82 });
   const curbWhite = new THREE.MeshStandardMaterial({ color: 0xf4f1e9, roughness: 0.82 });
-  const curbCount = 420;
+  const curbCount = 840;
   const curbs = new THREE.InstancedMesh(curbGeometry, curbRed, curbCount);
   curbs.name = 'Monaco_RedWhite_Curbs';
   const dummy = new THREE.Object3D();
