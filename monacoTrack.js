@@ -163,11 +163,10 @@ export function createMonacoTrack(scene) {
   roadGeometry.computeVertexNormals();
   const road = new THREE.Mesh(
     roadGeometry,
-    new THREE.MeshStandardMaterial({
-      map: asphaltTexture,
-      roughness: 0.94,
-      metalness: 0.01,
-      side: THREE.DoubleSide
+    new THREE.MeshPhysicalMaterial({
+      map: asphaltTexture, roughness: 0.91, metalness: 0.015,
+      clearcoat: 0.025, clearcoatRoughness: 0.82,
+      envMapIntensity: 0.55, side: THREE.DoubleSide
     })
   );
   road.name = 'Monaco_GeoJSON_Asphalt';
