@@ -613,7 +613,136 @@ export function crearAutoF1(escuderiaId = 'ferrari') {
   );
 
   // ==========================================
-  // 9. DATOS PARA ANIMACIÓN
+  // 9. DETALLES EXTRA DE CARROCERÍA Y AERODINÁMICA
+  // ==========================================
+
+  // Barras tubulares entre dos puntos en coordenadas locales del coche.
+  function crearTuboEntre(parent, nombre, a, b, radio, material) {
+    const start = new THREE.Vector3(...a);
+    const end = new THREE.Vector3(...b);
+    const delta = new THREE.Vector3().subVectors(end, start);
+    const mesh = crearMesh(
+      parent,
+      new THREE.CylinderGeometry(radio, radio, delta.length(), 10),
+      material,
+      nombre,
+      [(start.x + end.x) * 0.5, (start.y + end.y) * 0.5, (start.z + end.z) * 0.5]
+    );
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
+    return mesh;
+  }
+
+  // Suspensión de doble triángulo, tirantes de dirección y brazos push-rod.
+  for (const side of [-1, 1]) {
+    const sx = side;
+    // Delantera
+    crearTuboEntre(chasis, 'trapecio_superior_delantero',
+      [sx * 0.48, 0.69, -1.55], [sx * 0.91, 0.76, -1.95], 0.027, carbon);
+    crearTuboEntre(chasis, 'trapecio_inferior_delantero',
+      [sx * 0.43, 0.36, -1.45], [sx * 0.91, 0.39, -1.95], 0.032, rimMat);
+    crearTuboEntre(chasis, 'pushrod_delantero',
+      [sx * 0.46, 0.39, -1.50], [sx * 0.78, 0.82, -1.88], 0.022, detail);
+    crearTuboEntre(chasis, 'tirante_direccion',
+      [sx * 0.38, 0.53, -1.42], [sx * 0.90, 0.55, -1.80], 0.018, rimMat);
+
+    // Trasera
+    crearTuboEntre(chasis, 'trapecio_superior_trasero',
+      [sx * 0.48, 0.76, 1.35], [sx * 1.00, 0.77, 1.82], 0.027, carbon);
+    crearTuboEntre(chasis, 'trapecio_inferior_trasero',
+      [sx * 0.42, 0.34, 1.25], [sx * 1.00, 0.38, 1.82], 0.032, rimMat);
+    crearTuboEntre(chasis, 'pushrod_trasero',
+      [sx * 0.45, 0.39, 1.28], [sx * 0.80, 0.83, 1.72], 0.022, detail);
+
+    // Retrovisores aerodinámicos
+    crearTuboEntre(chasis, 'soporte_espejo',
+      [sx * 0.42, 0.76, -0.88], [sx * 0.79, 0.91, -0.98], 0.025, carbon);
+    const mirror = crearMesh(
+      chasis, new THREE.BoxGeometry(0.23, 0.12, 0.17), secondary,
+      'carcasa_retrovisor', [sx * 0.83, 0.92, -0.99]
+    );
+    mirror.rotation.y = sx * -0.16;
+    crearMesh(
+      chasis, new THREE.BoxGeometry(0.012, 0.075, 0.12), glass,
+      'cristal_retrovisor', [sx * 0.95, 0.925, -0.99]
+    );
+
+    // Deflectores verticales delante de los pontones
+    const vane = crearMesh(
+      chasis, new THREE.BoxGeometry(0.055, 0.34, 0.56), carbon,
+      'deflector_aerodinamico', [sx * 0.79, 0.43, -0.62]
+    );
+    vane.rotation.x = -0.12;
+    vane.rotation.z = sx * 0.10;
+
+    // Rejillas de refrigeración superiores
+    for (let i = 0; i < 4; i++) {
+      const vent = crearMesh(
+        chasis, new THREE.BoxGeometry(0.22, 0.018, 0.035), carbon,
+        'rejilla_refrigeracion', [sx * (0.48 + i * 0.055), 0.78, 0.45 + i * 0.10]
+      );
+      vent.rotation.y = sx * 0.12;
+    }
+  }
+
+  // Abertura superior de admisión del motor.
+  const airbox = crearMesh(
+    chasis, new THREE.CylinderGeometry(0.19, 0.27, 0.34, 20),
+    carbon, 'toma_aire_motor', [0, 1.02, 0.88]
+  );
+  airbox.rotation.x = Math.PI / 2;
+  crearMesh(
+    chasis, new THREE.CircleGeometry(0.145, 20), glass,
+    'interior_toma_aire', [0, 1.02, 0.70]
+  ).rotation.x = Math.PI;
+
+  // Escape central y detalles del difusor.
+  crearTuboEntre(chasis, 'escape_central',
+    [0, 0.61, 1.25], [0, 0.77, 1.83], 0.065, rimMat);
+  for (const side of [-1, 1]) {
+    crearCaja(chasis, 'canal_difusor',
+      [0.045, 0.12, 0.48], [side * 0.28, 0.27, 1.67], carbon);
+    crearCaja(chasis, 'aleta_difusor',
+      [0.035, 0.20, 0.48], [side * 0.43, 0.31, 1.65], carbon);
+  }
+
+  // Detalles de llanta: seis radios por rueda y tuerca central.
+  for (const wheelPivot of [...ruedasDelanteras, ...ruedasTraseras]) {
+    const wheel = wheelPivot.userData.conjunto;
+    const width = wheelPivot === ruedasDelanteras[0] || wheelPivot === ruedasDelanteras[1] ? 0.34 : 0.43;
+    for (let i = 0; i < 6; i++) {
+      const angle = (i / 6) * Math.PI * 2;
+      const spoke = crearMesh(
+        wheel, new THREE.BoxGeometry(0.035, 0.20, 0.045), rimMat,
+        'radio_llanta',
+        [0, Math.cos(angle) * 0.16, Math.sin(angle) * 0.16]
+      );
+      spoke.rotation.x = -angle;
+    }
+    crearMesh(wheel, new THREE.CylinderGeometry(0.075, 0.075, width * 1.12, 16),
+      detail, 'tuerca_central_llanta').rotation.z = Math.PI / 2;
+  }
+
+  // Pequeña antena de telemetría.
+  crearTuboEntre(chasis, 'antena_telemetria',
+    [0, 0.91, 0.15], [0, 1.22, 0.28], 0.012, carbon);
+
+  // Alerón delantero: pequeños soportes verticales de los flaps.
+  for (const side of [-1, 1]) {
+    for (const z of [-0.08, 0.13]) {
+      crearCaja(aleronDelantero, 'separador_flap',
+        [0.035, 0.13, 0.035], [side * 0.56, 0.02, z], detail);
+    }
+  }
+
+  // Alerón trasero: soportes secundarios y actuador del DRS.
+  crearTuboEntre(aleronTrasero, 'actuador_DRS',
+    [0, 0.45, -0.02], [0, 0.78, -0.02], 0.025, rimMat);
+
+  // ==========================================
+  // 10. DATOS PARA ANIMACIÓN
+  // ==========================================
+
+
   // ==========================================
 
   auto.userData.escuderiaId = escuderias[key] ? key : 'ferrari';
@@ -631,7 +760,7 @@ export function crearAutoF1(escuderiaId = 'ferrari') {
 }
 
 // ==========================================
-// 10. EJEMPLO DE USO
+// 11. EJEMPLO DE USO
 // ==========================================
 
 /*
