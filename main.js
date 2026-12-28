@@ -724,7 +724,7 @@ function update(dt) {
   // El asfalto tiene +0.035 en sus vértices y +0.15 en la malla completa.
   // La raíz del coche coincide con la parte inferior de los neumáticos.
   const carHalfWidth = 1.05;
-  const guardrailInnerEdge = 7.78;
+  const guardrailInnerEdge = monacoTrack.halfWidth + 2.28;
   const outsideBarrier = Math.abs(lateralDistance) + carHalfWidth > guardrailInnerEdge;
   if (monacoTrack.isOutsideBarrier(car.position, carHalfWidth) ||
       outsideBarrier ||
