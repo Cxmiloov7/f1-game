@@ -94,52 +94,21 @@ export function crearAutoF1(escuderiaId = 'ferrari') {
   const auto = new THREE.Group();
   auto.name = `monoplaza_${escuderias[key] ? key : 'ferrari'}`;
 
-  const paint = new THREE.MeshStandardMaterial({
-    color: cfg.principal,
-    metalness: cfg.mate ? 0.12 : 0.48,
-    roughness: cfg.mate ? 0.82 : 0.28
-  });
+  const paint = new THREE.MeshPhysicalMaterial({ color: cfg.principal, metalness: cfg.mate ? 0.18 : 0.62, roughness: cfg.mate ? 0.72 : 0.24, clearcoat: cfg.mate ? 0.12 : 0.9, clearcoatRoughness: cfg.mate ? 0.48 : 0.16, envMapIntensity: 1.25 });
 
-  const secondary = new THREE.MeshStandardMaterial({
-    color: cfg.secundario,
-    metalness: 0.35,
-    roughness: cfg.mate ? 0.72 : 0.32
-  });
+  const secondary = new THREE.MeshPhysicalMaterial({ color: cfg.secundario, metalness: 0.48, roughness: cfg.mate ? 0.68 : 0.27, clearcoat: 0.72, clearcoatRoughness: 0.2, envMapIntensity: 1.15 });
 
-  const detail = new THREE.MeshStandardMaterial({
-    color: cfg.detalle,
-    metalness: 0.42,
-    roughness: 0.3
-  });
+  const detail = new THREE.MeshPhysicalMaterial({ color: cfg.detalle, metalness: 0.58, roughness: 0.26, clearcoat: 0.65, clearcoatRoughness: 0.18, envMapIntensity: 1.1 });
 
-  const carbon = new THREE.MeshStandardMaterial({
-    color: 0x101318,
-    metalness: 0.32,
-    roughness: 0.62
-  });
+  const carbon = new THREE.MeshPhysicalMaterial({ color: 0x101318, metalness: 0.38, roughness: 0.48, clearcoat: 0.22, clearcoatRoughness: 0.38, envMapIntensity: 0.85 });
 
-  const rubber = new THREE.MeshStandardMaterial({
-    color: 0x090909,
-    roughness: 0.96
-  });
+  const rubber = new THREE.MeshPhysicalMaterial({ color: 0x090909, roughness: 0.92, metalness: 0, clearcoat: 0.025, clearcoatRoughness: 0.8 });
 
-  const rimMat = new THREE.MeshStandardMaterial({
-    color: 0x777D85,
-    metalness: 0.82,
-    roughness: 0.26
-  });
+  const rimMat = new THREE.MeshPhysicalMaterial({ color: 0x777D85, metalness: 0.92, roughness: 0.22, clearcoat: 0.35, clearcoatRoughness: 0.2, envMapIntensity: 1.35 });
 
-  const helmetMat = new THREE.MeshStandardMaterial({
-    color: cfg.detalle,
-    metalness: 0.35,
-    roughness: 0.24
-  });
+  const helmetMat = new THREE.MeshPhysicalMaterial({ color: cfg.detalle, metalness: 0.28, roughness: 0.2, clearcoat: 0.95, clearcoatRoughness: 0.12, envMapIntensity: 1.2 });
 
-  const glass = new THREE.MeshStandardMaterial({
-    color: 0x17232C,
-    metalness: 0.25,
-    roughness: 0.18
-  });
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0x17232C, metalness: 0.12, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.06, transparent: true, opacity: 0.88, envMapIntensity: 1.4 });
 
   // ==========================================
   // 3. FUNCIONES AUXILIARES
