@@ -209,7 +209,7 @@ const monacoElevations = [
   0.8, 0.55, 0.3, 0.2, 0.35, 0.6, 0.85, 0.7, 0.4, 0.15
 ];
 const monacoControlPoints3D = monacoControlPoints.map(([x, _y, z], index) =>
-  new THREE.Vector3(x, monacoElevations[index] || 0, z)
+  new THREE.Vector3(x, (monacoElevations[index] || 0) * 4.5, z)
 );
 monacoControlPoints.splice(0, monacoControlPoints.length, ...monacoControlPoints3D);
 const curve = new THREE.CatmullRomCurve3(monacoControlPoints, true, 'centripetal');
