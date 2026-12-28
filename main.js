@@ -433,6 +433,9 @@ window.addEventListener('blur', () => {
   for (const key of Object.keys(keys)) keys[key] = false;
 });
 
+// Vector vertical compartido; debe existir antes de la primera llamada a resetCar().
+const worldUp = new THREE.Vector3(0, 1, 0);
+
 function resetCar() {
   const point = curve.getPointAt(0.015);
   const tangent = curve.getTangentAt(0.015);
@@ -458,7 +461,6 @@ resetCar();
 const clock = new THREE.Clock();
 const followPosition = new THREE.Vector3();
 const lookPosition = new THREE.Vector3();
-const worldUp = new THREE.Vector3(0, 1, 0);
 
 // Orienta el monoplaza siguiendo la pendiente real de la spline.
 // El eje delantero del modelo apunta hacia -Z.
