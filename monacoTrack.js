@@ -191,6 +191,27 @@ export function createMonacoTrack(scene) {
   }
   buildings.instanceMatrix.needsUpdate=true;group.add(buildings);
 
+  // Ventanas repetidas como instancias sobre las fachadas mediterráneas.
+  const windowGeo=new THREE.BoxGeometry(.62,.92,.09);
+  const windowMat=new THREE.MeshStandardMaterial({color:0x263d50,roughness:.42,metalness:.12});
+  const windows=new THREE.InstancedMesh(windowGeo,windowMat,144);
+  const windowFrame=new THREE.MeshStandardMaterial({color:0xe9dfca,roughness:.85});
+  const frames=new THREE.InstancedMesh(new THREE.BoxGeometry(.82,1.12,.07),windowFrame,144);
+  let wi=0;
+  for(let i=0;i<24;i++){
+    const t=(i/24+.025)%1,p=curve.getPointAt(t),tan=curve.getTangentAt(t).normalize(),side=new THREE.Vector3(-tan.z,0,tan.x).normalize(),sgn=i%2?1:-1;
+    const h=6.5+(i%4)*1.8,pos=p.clone().addScaledVector(side,sgn*(14+(i%3)*1.8));
+    const yaw=Math.atan2(tan.x,tan.z);
+    for(let row=0;row<2;row++)for(let col=0;col<3;col++){
+      const local=new THREE.Vector3((col-1)*1.45,1.65+row*1.8,2.25).applyAxisAngle(new THREE.Vector3(0,1,0),yaw);
+      dummy.position.set(pos.x+local.x,p.y+1.65+row*1.8,pos.z+local.z);
+      dummy.rotation.set(0,yaw,0);dummy.scale.set(1,1,1);dummy.updateMatrix();windows.setMatrixAt(wi,dummy.matrix);
+      const framePos=new THREE.Vector3(pos.x+local.x,p.y+1.65+row*1.8,pos.z+local.z);
+      dummy.position.copy(framePos);dummy.updateMatrix();frames.setMatrixAt(wi,dummy.matrix);wi++;
+    }
+  }
+  windows.instanceMatrix.needsUpdate=true;frames.instanceMatrix.needsUpdate=true;group.add(frames,windows);
+
   // Palmeras instanciadas: troncos y copas en dos mallas.
   const palmTrunks=new THREE.InstancedMesh(new THREE.CylinderGeometry(.16,.24,4.2,7),new THREE.MeshStandardMaterial({color:0x806044}),24);
   const palmCrowns=new THREE.InstancedMesh(new THREE.SphereGeometry(1.45,8,6),new THREE.MeshStandardMaterial({color:0x287347}),24);
