@@ -80,88 +80,121 @@ ground.position.y = -0.08;
 ground.receiveShadow = true;
 scene.add(ground);
 
-// PISTA OVALADA
+// CIRCUITO DE MÓNACO: spline cerrada y extrusión de la sección transversal.
 const trackGroup = new THREE.Group();
 scene.add(trackGroup);
-const points = [];
-const rx = 58;
-const rz = 34;
 
-for (let i = 0; i < 160; i++) {
-  const angle = (i / 160) * Math.PI * 2;
-  points.push(new THREE.Vector3(Math.cos(angle) * rx, 0, Math.sin(angle) * rz));
-}
-const curve = new THREE.CatmullRomCurve3(points, true, 'catmullrom', 0.12);
+// Puntos de control aproximados siguiendo el orden del trazado:
+// recta principal, Sainte-Dévote, Beau-Rivage, Casino,
+// Mirabeau, horquilla Grand Hotel, Portier, túnel,
+// Nouvelle Chicane, Tabac, Piscina, Rascasse y Anthony-Noghes.
+const monacoControlPoints = [
+  [-42, 0, 31], [-25, 0, 31], [-8, 0, 31], [8, 0, 31],
+  [20, 0, 30], [27, 0, 25], [29, 0, 17], [27, 0, 9],
+  [23, 0, 3], [17, 0, -1], [12, 0, -7], [10, 0, -13],
+  [13, 0, -18], [18, 0, -21], [19, 0, -25], [15, 0, -28],
+  [9, 0, -28], [4, 0, -25], [2, 0, -20], [0, 0, -16],
+  [-5, 0, -14], [-12, 0, -15], [-20, 0, -18], [-28, 0, -17],
+  [-34, 0, -12], [-37, 0, -5], [-37, 0, 3], [-34, 0, 10],
+  [-30, 0, 15], [-25, 0, 17], [-22, 0, 14], [-20, 0, 10],
+  [-16, 0, 8], [-12, 0, 10], [-10, 0, 14], [-12, 0, 19],
+  [-18, 0, 22], [-27, 0, 23], [-35, 0, 25], [-42, 0, 27]
+].map(([x, y, z]) => new THREE.Vector3(x, y, z));
+const curve = new THREE.CatmullRomCurve3(monacoControlPoints, true, 'centripetal');
+curve.arcLengthDivisions = 1200;
+curve.updateArcLengths();
 
-function makeRibbon(width, y, material) {
+function crearMallaExtruidaSpline(path, width, y, material, samples = 700) {
   const vertices = [];
   const uvs = [];
   const indices = [];
-  const samples = 240;
-
-  for (let i = 0; i < samples; i++) {
+  for (let i = 0; i <= samples; i++) {
     const t = i / samples;
-    const point = curve.getPointAt(t);
-    const tangent = curve.getTangentAt(t);
+    const point = path.getPointAt(t);
+    const tangent = path.getTangentAt(t).normalize();
     const side = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
-    const a = point.clone().addScaledVector(side, width / 2);
-    const b = point.clone().addScaledVector(side, -width / 2);
-    vertices.push(a.x, y, a.z, b.x, y, b.z);
-    uvs.push(t * 18, 0, t * 18, 1);
-
-    const n = i * 2;
-    const next = ((i + 1) % samples) * 2;
-    indices.push(n, next, n + 1, next, next + 1, n + 1);
+    const left = point.clone().addScaledVector(side, width * 0.5);
+    const right = point.clone().addScaledVector(side, -width * 0.5);
+    vertices.push(left.x, y, left.z, right.x, y, right.z);
+    uvs.push(t * 28, 0, t * 28, 1);
+    if (i < samples) {
+      const n = i * 2;
+      indices.push(n, n + 2, n + 1, n + 2, n + 3, n + 1);
+    }
   }
-
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
-
   const mesh = new THREE.Mesh(geometry, material);
   mesh.receiveShadow = true;
   trackGroup.add(mesh);
   return mesh;
 }
 
-makeRibbon(16.2, 0.02, new THREE.MeshStandardMaterial({
-  color: 0xd8dce0, roughness: 1, side: THREE.DoubleSide
+// Base de hormigón y superficie de asfalto generadas sobre la misma spline.
+crearMallaExtruidaSpline(curve, 15.5, 0.015, new THREE.MeshStandardMaterial({
+  color: 0xd6d8d9, roughness: 1, side: THREE.DoubleSide
 }));
-makeRibbon(15, 0.035, new THREE.MeshStandardMaterial({
+crearMallaExtruidaSpline(curve, 13.8, 0.035, new THREE.MeshStandardMaterial({
   color: 0xffffff, map: asphaltTexture, roughness: 0.96, side: THREE.DoubleSide
 }));
 
+// Línea discontinua central, orientada según la tangente de la spline.
 const dashMaterial = new THREE.MeshBasicMaterial({ color: 0xe8e8df });
-for (let i = 0; i < 100; i += 2) {
-  const point = curve.getPointAt(i / 100);
-  const tangent = curve.getTangentAt(i / 100);
-  const dash = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.025, 1.25), dashMaterial);
-  dash.position.set(point.x, 0.06, point.z);
+for (let i = 0; i < 190; i += 3) {
+  const t = i / 190;
+  const point = curve.getPointAt(t);
+  const tangent = curve.getTangentAt(t);
+  const dash = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.025, 0.9), dashMaterial);
+  dash.position.set(point.x, 0.065, point.z);
   dash.rotation.y = Math.atan2(tangent.x, tangent.z);
   trackGroup.add(dash);
 }
 
+// Bordillos rojos y blancos en ambos márgenes.
 const curbMaterials = [
   new THREE.MeshStandardMaterial({ color: 0xe7353e, roughness: 0.8 }),
   new THREE.MeshStandardMaterial({ color: 0xf2f2ed, roughness: 0.8 })
 ];
-for (let i = 0; i < 160; i++) {
-  const point = curve.getPointAt(i / 160);
-  const tangent = curve.getTangentAt(i / 160);
+for (let i = 0; i < 420; i++) {
+  const t = i / 420;
+  const point = curve.getPointAt(t);
+  const tangent = curve.getTangentAt(t);
   const side = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
-
   for (const sign of [-1, 1]) {
     const curb = new THREE.Mesh(
-      new THREE.BoxGeometry(1.65, 0.12, 0.62),
-      curbMaterials[i % 4 < 2 ? 0 : 1]
+      new THREE.BoxGeometry(0.72, 0.13, 0.58),
+      curbMaterials[Math.floor(i / 2) % 2]
     );
-    curb.position.copy(point).addScaledVector(side, sign * 7.85);
-    curb.position.y = 0.08;
+    curb.position.copy(point).addScaledVector(side, sign * 7.25);
+    curb.position.y = 0.09;
     curb.rotation.y = Math.atan2(tangent.x, tangent.z);
     curb.receiveShadow = true;
     trackGroup.add(curb);
+  }
+}
+
+// Barreras urbanas sencillas que acompañan las curvas de Mónaco.
+const barrierMaterial = new THREE.MeshStandardMaterial({
+  color: 0xb9c1c9, roughness: 0.78, metalness: 0.22
+});
+for (let i = 0; i < 180; i++) {
+  const t = i / 180;
+  const point = curve.getPointAt(t);
+  const tangent = curve.getTangentAt(t);
+  const side = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
+  for (const sign of [-1, 1]) {
+    const barrier = new THREE.Mesh(
+      new THREE.BoxGeometry(1.5, 0.9, 0.28),
+      barrierMaterial
+    );
+    barrier.position.copy(point).addScaledVector(side, sign * 8.35);
+    barrier.position.y = 0.48;
+    barrier.rotation.y = Math.atan2(tangent.x, tangent.z);
+    barrier.castShadow = true;
+    trackGroup.add(barrier);
   }
 }
 
