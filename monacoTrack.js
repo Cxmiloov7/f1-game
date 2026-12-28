@@ -13,7 +13,7 @@ import * as THREE from 'three';
  */
 export function createMonacoTrack(scene) {
   const group = new THREE.Group();
-  group.name = 'MonacoTrack_Step2';
+  group.name = 'MonacoTrack_Step3';
   scene.add(group);
 
   // Puntos 3D solicitados. No se alteran ni se sustituyen.
@@ -435,6 +435,219 @@ export function createMonacoTrack(scene) {
   const skyFill = new THREE.HemisphereLight(0xd9edff, 0x53616c, 0.75);
   skyFill.name = 'Monaco_Sky_Fill';
   scene.add(skyFill);
+
+
+  // PASO 3 — CIUDAD MEDITERRÁNEA.
+  // Precalculamos muestras de la spline para comprobar la distancia XZ
+  // antes de aceptar CUALQUIER edificio o palmera.
+  const cityTrackSamples = curve.getPoints(2400);
+  const MIN_CITY_TRACK_DISTANCE = 18;
+  const MIN_CITY_TRACK_DISTANCE_SQ = MIN_CITY_TRACK_DISTANCE * MIN_CITY_TRACK_DISTANCE;
+
+  function isFarEnoughFromTrack(x, z) {
+    let minDistanceSq = Infinity;
+    for (let i = 0; i < cityTrackSamples.length; i++) {
+      const p = cityTrackSamples[i];
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const distanceSq = dx * dx + dz * dz;
+      if (distanceSq < minDistanceSq) minDistanceSq = distanceSq;
+      if (minDistanceSq < MIN_CITY_TRACK_DISTANCE_SQ) return false;
+    }
+    return minDistanceSq >= MIN_CITY_TRACK_DISTANCE_SQ;
+  }
+
+  // Fachada dibujada en Canvas: ventanas, marcos, persianas y balcones.
+  const facadeCanvas = document.createElement('canvas');
+  facadeCanvas.width = 512;
+  facadeCanvas.height = 512;
+  const facadeCtx = facadeCanvas.getContext('2d');
+  facadeCtx.fillStyle = '#d9c4a2';
+  facadeCtx.fillRect(0, 0, 512, 512);
+  facadeCtx.fillStyle = 'rgba(105,75,54,0.13)';
+  for (let y = 0; y < 512; y += 64) facadeCtx.fillRect(0, y, 512, 3);
+
+  for (let row = 0; row < 5; row++) {
+    for (let col = 0; col < 4; col++) {
+      const x = 34 + col * 122;
+      const y = 28 + row * 96;
+      // Sombra de hueco y marco de piedra.
+      facadeCtx.fillStyle = '#a88768';
+      facadeCtx.fillRect(x - 5, y - 5, 82, 76);
+      facadeCtx.fillStyle = '#f0dfc3';
+      facadeCtx.fillRect(x - 2, y - 2, 76, 70);
+      facadeCtx.fillStyle = '#344d60';
+      facadeCtx.fillRect(x + 5, y + 5, 62, 56);
+      facadeCtx.fillStyle = 'rgba(174,211,226,0.52)';
+      facadeCtx.fillRect(x + 9, y + 9, 25, 22);
+      facadeCtx.fillRect(x + 38, y + 9, 25, 22);
+      facadeCtx.fillStyle = '#e7d5b8';
+      facadeCtx.fillRect(x + 34, y + 4, 4, 62);
+      facadeCtx.fillRect(x + 3, y + 33, 66, 4);
+      // Persianas y pequeño balcón.
+      facadeCtx.fillStyle = '#eee0c8';
+      facadeCtx.fillRect(x + 4, y + 1, 64, 7);
+      facadeCtx.fillStyle = '#8e7056';
+      facadeCtx.fillRect(x - 9, y + 66, 88, 5);
+      facadeCtx.fillRect(x - 7, y + 71, 4, 8);
+      facadeCtx.fillRect(x + 73, y + 71, 4, 8);
+    }
+  }
+  const facadeTexture = new THREE.CanvasTexture(facadeCanvas);
+  facadeTexture.colorSpace = THREE.SRGBColorSpace;
+  facadeTexture.wrapS = THREE.RepeatWrapping;
+  facadeTexture.wrapT = THREE.RepeatWrapping;
+  facadeTexture.anisotropy = 4;
+
+  // Candidatos deterministas repartidos por las laderas urbanas.
+  // Cada posición se valida contra las muestras de la spline antes de instanciar.
+  let citySeed = 20261228;
+  const cityRandom = () => {
+    citySeed = (citySeed * 1664525 + 1013904223) >>> 0;
+    return citySeed / 4294967296;
+  };
+  const buildingPlacements = [];
+  const buildingPalette = [0xf0dfc2, 0xd9c3a2, 0xc98f70, 0xe6d2b4, 0xb9785f];
+  const candidateBuildings = [];
+
+  for (let z = -300; z <= 310; z += 25) {
+    for (let x = -155; x <= 305; x += 27) {
+      const candidateX = x + (cityRandom() - 0.5) * 12;
+      const candidateZ = z + (cityRandom() - 0.5) * 12;
+      if (!isFarEnoughFromTrack(candidateX, candidateZ)) continue;
+
+      // Mantener los edificios fuera de la lámina del puerto.
+      if (candidateX > -58 && candidateX < 98 && candidateZ > 185 && candidateZ < 294) continue;
+      candidateBuildings.push({ x: candidateX, z: candidateZ });
+    }
+  }
+
+  // Distribución espaciada y límite de instancias para mantener bajo el coste de dibujo.
+  for (const candidate of candidateBuildings) {
+    if (buildingPlacements.length >= 92) break;
+    const tooCloseToBuilding = buildingPlacements.some((placed) => {
+      const dx = candidate.x - placed.x;
+      const dz = candidate.z - placed.z;
+      return dx * dx + dz * dz < 18 * 18;
+    });
+    if (!tooCloseToBuilding) buildingPlacements.push(candidate);
+  }
+
+  const buildingGeometry = new THREE.BoxGeometry(1, 1, 1);
+  const buildingMaterial = new THREE.MeshStandardMaterial({
+    map: facadeTexture,
+    color: 0xffffff,
+    roughness: 0.88,
+    metalness: 0.01
+  });
+  const buildings = new THREE.InstancedMesh(
+    buildingGeometry,
+    buildingMaterial,
+    Math.max(1, buildingPlacements.length)
+  );
+  buildings.name = 'Monaco_Mediterranean_Buildings';
+  const buildingDummy = new THREE.Object3D();
+
+  buildingPlacements.forEach((place, index) => {
+    const width = 9 + cityRandom() * 6;
+    const depth = 8 + cityRandom() * 5;
+    const height = 10 + cityRandom() * 19;
+    const yaw = (cityRandom() - 0.5) * 0.24;
+    buildingDummy.position.set(place.x, height / 2 - 0.35, place.z);
+    buildingDummy.scale.set(width, height, depth);
+    buildingDummy.rotation.set(0, yaw, 0);
+    buildingDummy.updateMatrix();
+    buildings.setMatrixAt(index, buildingDummy.matrix);
+    buildings.setColorAt(index, new THREE.Color(buildingPalette[index % buildingPalette.length]));
+  });
+  buildings.instanceMatrix.needsUpdate = true;
+  if (buildings.instanceColor) buildings.instanceColor.needsUpdate = true;
+  buildings.castShadow = true;
+  buildings.receiveShadow = true;
+  group.add(buildings);
+
+  // Palmeras: segundo conjunto de candidatos, también filtrado a >=18 unidades.
+  const palmPlacements = [];
+  for (let z = -285; z <= 300; z += 31) {
+    for (let x = -145; x <= 295; x += 34) {
+      const candidateX = x + (cityRandom() - 0.5) * 14;
+      const candidateZ = z + (cityRandom() - 0.5) * 14;
+      if (!isFarEnoughFromTrack(candidateX, candidateZ)) continue;
+      if (candidateX > -58 && candidateX < 98 && candidateZ > 185 && candidateZ < 294) continue;
+
+      const nearBuilding = buildingPlacements.some((building) => {
+        const dx = candidateX - building.x;
+        const dz = candidateZ - building.z;
+        return dx * dx + dz * dz < 11 * 11;
+      });
+      if (nearBuilding) continue;
+
+      palmPlacements.push({ x: candidateX, z: candidateZ });
+      if (palmPlacements.length >= 48) break;
+    }
+    if (palmPlacements.length >= 48) break;
+  }
+
+  const palmTrunkGeometry = new THREE.CylinderGeometry(0.22, 0.34, 6.2, 7);
+  const palmTrunkMaterial = new THREE.MeshStandardMaterial({
+    color: 0x806044,
+    roughness: 0.96
+  });
+  const palmTrunks = new THREE.InstancedMesh(
+    palmTrunkGeometry,
+    palmTrunkMaterial,
+    Math.max(1, palmPlacements.length)
+  );
+  palmTrunks.name = 'Monaco_Palm_Trunks';
+
+  // Cinco hojas alargadas por palmera, todas dentro de una sola InstancedMesh.
+  const palmLeafGeometry = new THREE.ConeGeometry(0.48, 4.8, 5);
+  palmLeafGeometry.translate(0, 2.0, 0);
+  const palmLeafMaterial = new THREE.MeshStandardMaterial({
+    color: 0x287347,
+    roughness: 0.86
+  });
+  const palmLeaves = new THREE.InstancedMesh(
+    palmLeafGeometry,
+    palmLeafMaterial,
+    Math.max(1, palmPlacements.length * 6)
+  );
+  palmLeaves.name = 'Monaco_Palm_Leaves';
+
+  const palmDummy = new THREE.Object3D();
+  let leafIndex = 0;
+  palmPlacements.forEach((place, index) => {
+    const trunkHeight = 5.5 + cityRandom() * 1.8;
+    palmDummy.position.set(place.x, trunkHeight / 2 - 0.3, place.z);
+    palmDummy.scale.set(1, trunkHeight / 6.2, 1);
+    palmDummy.rotation.set(0, (cityRandom() - 0.5) * 0.35, 0);
+    palmDummy.updateMatrix();
+    palmTrunks.setMatrixAt(index, palmDummy.matrix);
+
+    const crownY = trunkHeight - 0.15;
+    for (let leaf = 0; leaf < 6; leaf++) {
+      const angle = leaf * Math.PI * 2 / 6 + cityRandom() * 0.18;
+      palmDummy.position.set(
+        place.x + Math.cos(angle) * 1.05,
+        crownY + 0.2,
+        place.z + Math.sin(angle) * 1.05
+      );
+      palmDummy.rotation.set(
+        -0.72 + cityRandom() * 0.16,
+        -angle,
+        Math.cos(angle) * 0.28
+      );
+      palmDummy.scale.set(1, 0.78 + cityRandom() * 0.22, 1);
+      palmDummy.updateMatrix();
+      palmLeaves.setMatrixAt(leafIndex++, palmDummy.matrix);
+    }
+  });
+  palmTrunks.instanceMatrix.needsUpdate = true;
+  palmLeaves.count = leafIndex;
+  palmLeaves.instanceMatrix.needsUpdate = true;
+  palmTrunks.castShadow = true;
+  palmLeaves.castShadow = true;
+  group.add(palmTrunks, palmLeaves);
 
   return {
     group,
