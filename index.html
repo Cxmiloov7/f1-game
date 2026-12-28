@@ -31,6 +31,28 @@
     #help { left: 18px; bottom: 18px; padding: 12px 15px; line-height: 1.65; }
     #help b { color: white; }
     #status { top: 18px; right: 18px; padding: 10px 13px; }
+    #menu {
+      position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
+      padding: 20px; background: rgba(5,9,15,.88); backdrop-filter: blur(8px);
+    }
+    #menuPanel {
+      width: min(520px, 100%); max-height: 92vh; overflow: auto; padding: 26px;
+      color: #f4f6fa; background: #151d29; border: 1px solid #394657;
+      border-radius: 18px; box-shadow: 0 20px 70px #0009;
+    }
+    #menuPanel h1 { margin: 0 0 6px; font-size: 28px; letter-spacing: 1px; }
+    #menuPanel p { margin: 0 0 20px; color: #aeb9c9; font-size: 13px; }
+    #menuPanel label { display: block; margin: 14px 0 6px; color: #cbd5e1; font-size: 12px; font-weight: 700; }
+    #menuPanel select {
+      width: 100%; padding: 12px; color: white; background: #202c3b;
+      border: 1px solid #405066; border-radius: 9px; font-size: 14px;
+    }
+    #startRace {
+      width: 100%; margin-top: 22px; padding: 14px; border: 0; border-radius: 9px;
+      color: white; background: #e32636; font-size: 14px; font-weight: 800; cursor: pointer;
+    }
+    #startRace:hover { background: #ff4050; }
+    #circuitNote { margin-top: 12px !important; font-size: 11px !important; line-height: 1.5; }
     @media (max-width: 600px) {
       #hud { top: 10px; left: 10px; min-width: 150px; padding: 10px; }
       #speed { font-size: 25px; }
