@@ -91,7 +91,7 @@ function crearNormalMapProcedural(tipo = 'fachada', size = 256) {
   const heightCanvas = document.createElement('canvas');
   heightCanvas.width = size;
   heightCanvas.height = size;
-  const hctx = heightCanvas.getContext('2d');
+  const hctx = heightCanvas.getContext('2d', { willReadFrequently: true });
   hctx.fillStyle = '#808080';
   hctx.fillRect(0, 0, size, size);
 
@@ -351,13 +351,13 @@ const ground = new THREE.Mesh(
   })
 );
 ground.rotation.x = -Math.PI / 2;
-ground.position.y = -0// CIRCUITO MODULAR DE MÓNACO.
+ground.position.y = -0.6;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// CIRCUITO MODULAR DE MÓNACO.
 const monacoTrack = createMonacoTrack(scene);
 const curve = monacoTrack.curve;
-z);
-  crown.castShadow = true;
-  scene.add(crown);
-}
 
 // MONOPLAZAS
 let car = crearAutoF1('ferrari');
