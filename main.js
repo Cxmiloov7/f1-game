@@ -172,10 +172,116 @@ const rockNormalTexture = crearNormalMapProcedural('roca');
 const rockColorTexture = crearTexturaRuido({ base: [105, 99, 91], variacion: 65, semillas: 904, escala: 2 });
 rockColorTexture.repeat.set(3, 2);
 
-// TERRENO
+// TERRENO CON EROSIÓN HIDRÁULICA PROCEDURAL
+// Se genera un heightmap determinista y se simula el recorrido de gotas de lluvia.
+// La erosión se calcula una sola vez al iniciar para no afectar al rendimiento del juego.
+function crearTerrenoConErosion(size = 129, droplets = 18000, maxSteps = 38) {
+  const heights = new Float32Array(size * size);
+  let seed = 48271;
+  const random = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  const idx = (x, z) => z * size + x;
+
+  // Colinas suaves de baja amplitud: el circuito permanece visualmente despejado.
+  for (let z = 0; z < size; z++) {
+    for (let x = 0; x < size; x++) {
+      const nx = x / (size - 1);
+      const nz = z / (size - 1);
+      const broad = Math.sin(nx * 8.2 + 0.4) * Math.cos(nz * 7.1) * 0.22;
+      const medium = Math.sin(nx * 19.0 + nz * 11.0) * Math.cos(nz * 17.0) * 0.075;
+      const fine = (random() - 0.5) * 0.035;
+      heights[idx(x, z)] = Math.max(0, 0.28 + broad + medium + fine);
+    }
+  }
+
+  const sampleHeight = (x, z) => {
+    const gx = THREE.MathUtils.clamp(x, 0, size - 1.001);
+    const gz = THREE.MathUtils.clamp(z, 0, size - 1.001);
+    const x0 = Math.floor(gx), z0 = Math.floor(gz);
+    const x1 = Math.min(size - 1, x0 + 1), z1 = Math.min(size - 1, z0 + 1);
+    const tx = gx - x0, tz = gz - z0;
+    const a = THREE.MathUtils.lerp(heights[idx(x0, z0)], heights[idx(x1, z0)], tx);
+    const b = THREE.MathUtils.lerp(heights[idx(x0, z1)], heights[idx(x1, z1)], tx);
+    return THREE.MathUtils.lerp(a, b, tz);
+  };
+
+  for (let drop = 0; drop < droplets; drop++) {
+    let x = 1 + random() * (size - 3);
+    let z = 1 + random() * (size - 3);
+    let dirX = 0, dirZ = 0;
+    let speed = 1, water = 1;
+    const sediment = 0;
+    for (let step = 0; step < maxSteps; step++) {
+      const oldX = x, oldZ = z;
+      const h = sampleHeight(x, z);
+      const eps = 0.5;
+      const gradX = (sampleHeight(x + eps, z) - sampleHeight(x - eps, z)) / (2 * eps);
+      const gradZ = (sampleHeight(x, z + eps) - sampleHeight(x, z - eps)) / (2 * eps);
+      dirX = dirX * 0.72 - gradX * 0.28;
+      dirZ = dirZ * 0.72 - gradZ * 0.28;
+      const len = Math.hypot(dirX, dirZ);
+      if (len < 0.0001) break;
+      dirX /= len; dirZ /= len;
+      x += dirX; z += dirZ;
+      if (x < 1 || z < 1 || x >= size - 2 || z >= size - 2) break;
+      const newH = sampleHeight(x, z);
+      const delta = newH - h;
+      const capacity = Math.max(-delta, 0.012) * speed * water * 3.2;
+      if (delta > 0 || sediment > capacity) {
+        // Deposición en el lecho cuando la gota pierde capacidad de transporte.
+        const amount = delta > 0 ? Math.min(delta, 0.018) : (sediment - capacity) * 0.18;
+        const px = Math.round(oldX), pz = Math.round(oldZ);
+        heights[idx(px, pz)] += amount;
+      } else {
+        // Arranque y transporte de partículas del suelo.
+        const amount = Math.min((capacity - sediment) * 0.16, 0.025);
+        const px = Math.round(oldX), pz = Math.round(oldZ);
+        heights[idx(px, pz)] = Math.max(0.015, heights[idx(px, pz)] - amount);
+      }
+      speed = Math.sqrt(Math.max(0.1, speed * speed + delta * 4.0));
+      water *= 0.965;
+      if (water < 0.08) break;
+    }
+  }
+
+  // Suavizado ligero de artefactos de la simulación sin borrar los cauces.
+  const smoothed = new Float32Array(heights.length);
+  for (let z = 1; z < size - 1; z++) {
+    for (let x = 1; x < size - 1; x++) {
+      const i = idx(x, z);
+      smoothed[i] = heights[i] * 0.62 +
+        (heights[idx(x - 1, z)] + heights[idx(x + 1, z)] +
+         heights[idx(x, z - 1)] + heights[idx(x, z + 1)]) * 0.095;
+    }
+  }
+  for (let z = 1; z < size - 1; z++) {
+    for (let x = 1; x < size - 1; x++) heights[idx(x, z)] = smoothed[idx(x, z)];
+  }
+  return heights;
+}
+
+const terrainResolution = 128;
+const terrainHeights = crearTerrenoConErosion(terrainResolution + 1);
+const terrainGeometry = new THREE.PlaneGeometry(500, 500, terrainResolution, terrainResolution);
+const terrainPositions = terrainGeometry.attributes.position;
+for (let z = 0; z <= terrainResolution; z++) {
+  for (let x = 0; x <= terrainResolution; x++) {
+    // El relieve erosionado se mantiene sutil alrededor del circuito.
+    terrainPositions.setZ(z * (terrainResolution + 1) + x,
+      (terrainHeights[z * (terrainResolution + 1) + x] - 0.28) * 2.1);
+  }
+}
+terrainGeometry.computeVertexNormals();
 const ground = new THREE.Mesh(
-  new THREE.PlaneGeometry(500, 500),
-  new THREE.MeshStandardMaterial({ color: 0xffffff, map: grassTexture, roughness: 1 })
+  terrainGeometry,
+  new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: grassTexture,
+    roughness: 1,
+    displacementScale: 0
+  })
 );
 ground.rotation.x = -Math.PI / 2;
 ground.position.y = -0.08;
