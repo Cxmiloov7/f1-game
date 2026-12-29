@@ -687,7 +687,7 @@ function place(auto, meters, lane){
 }
 function resetCar() {
   car.userData.bankAngle = 0;
-  Object.assign(state,{yaw:place(car,-144,2.4), speed:0, steer:0, turbo:100, meters:-144,
+  Object.assign(state,{yaw:place(car,-144,2.4), speed:0, slip:0, steer:0, turbo:100, meters:-144,
     lastT:1-144/lengthM, lap:0, time:0, best:Infinity, finished:false, running:false});
   rivalesIA.forEach((r,i)=>{
     r.meters = -14*(1+Math.floor(i/2)) + (i%2 ? -4 : 4);
@@ -734,7 +734,81 @@ for(let i=6673;i>=0;i--){
   paceTable[k]=Math.min(paceTable[k],Math.sqrt(paceTable[(k+1)%3337]**2+44));
 }
 
+// Velocidad longitudinal y deslizamiento lateral en ejes del coche.
+// La normal apunta hacia el espacio libre. Solo se refleja la velocidad
+// relativa que entra en el obstáculo, sin modificar la dirección del piloto.
+const velocity = new THREE.Vector3();
+const chassisFront = new THREE.Vector3();
+const chassisRight = new THREE.Vector3();
+const contactNormal = new THREE.Vector3();
+const rivalFront = new THREE.Vector3();
+const rivalRight = new THREE.Vector3();
+const separation = new THREE.Vector3();
+
+function resolveImpact(normal, depth, surfaceSpeed, restitution) {
+  car.position.addScaledVector(normal, depth + 0.002);
+  const closing = surfaceSpeed - velocity.dot(normal);
+  if (closing <= 0) return;
+  // Evita vibraciones al mantener el volante contra la valla.
+  const bounce = restitution * THREE.MathUtils.smoothstep(closing, 0.4, 2.5);
+  velocity.addScaledVector(normal, closing * (1 + bounce));
+}
+
+function moveCar(dt) {
+  if (!dt) return monacoTrack.getNearestTrackPoint(car.position);
+  // Recuperar agarre progresivamente tras el impacto sin girar de golpe la cámara.
+  if (Math.abs(state.slip) > 0.001) {
+    const sign = Math.sign(state.speed);
+    const correction = THREE.MathUtils.clamp(
+      -sign * Math.atan2(state.slip, Math.abs(state.speed)) * 7, -2, 2
+    ) * dt;
+    state.yaw += correction;
+    const c = Math.cos(correction), s = Math.sin(correction);
+    const speed = state.speed;
+    state.speed = speed*c - state.slip*s;
+    state.slip = (speed*s + state.slip*c) * Math.exp(-3.2*dt);
+  } else state.slip = 0;
+
+  chassisFront.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
+  chassisRight.set(-chassisFront.z, 0, chassisFront.x);
+  velocity.copy(chassisFront).multiplyScalar(state.speed).addScaledVector(chassisRight, state.slip);
+  car.position.addScaledVector(velocity, dt);
+
+  for (const rival of rivalesIA) {
+    if (car.position.distanceToSquared(rival.auto.position) > 100) continue;
+    rivalFront.set(0,0,-1).applyQuaternion(rival.auto.quaternion).setY(0).normalize();
+    rivalRight.set(-rivalFront.z,0,rivalFront.x);
+    separation.subVectors(car.position,rival.auto.position).addScaledVector(rivalFront,-rival.velocidad*dt);
+    const x = separation.dot(rivalRight), z = separation.dot(rivalFront);
+    const overlapX = 2.25 - Math.abs(x), overlapZ = 6.4 - Math.abs(z);
+    if (overlapX <= 0 || overlapZ <= 0) continue;
+    const sideHit = overlapX < overlapZ;
+    contactNormal.copy(sideHit ? rivalRight : rivalFront).multiplyScalar((sideHit ? x : z) < 0 ? -1 : 1);
+    resolveImpact(contactNormal, Math.min(overlapX, overlapZ), rival.velocidad * rivalFront.dot(contactNormal), 0.22);
+  }
+
+  let track = monacoTrack.getNearestTrackPoint(car.position);
+  // Radio de la carrocería más la proyección de la longitud al cruzarse.
+  const extent = 1.16 + 2.05 * Math.abs(chassisFront.dot(track.lateral));
+  const penetration = Math.abs(track.lateralDistance) + extent - track.halfWidth;
+  if (penetration > 0) {
+    contactNormal.copy(track.lateral).multiplyScalar(-Math.sign(track.lateralDistance));
+    resolveImpact(contactNormal, penetration, 0, 0.32);
+    track = monacoTrack.getNearestTrackPoint(car.position);
+  }
+  state.speed = velocity.dot(chassisFront);
+  state.slip = velocity.dot(chassisRight);
+  return track;
+}
+
 function update(dt) {
+  // Pasos cortos para detectar contactos también a máxima velocidad.
+  const steps = Math.max(1, Math.ceil(dt / 0.01));
+  for (let i=0; i<steps; i++) updateStep(dt/steps, i === steps-1);
+}
+
+function updateStep(dt, renderFrame) {
+
   if (menu.style.display !== 'none' || state.finished) dt=0;
   const forward = keys.w || keys.arrowup;
   if(dt && forward) state.running=true;
@@ -758,14 +832,19 @@ function update(dt) {
   } else if (forward) {
     state.speed += engineAcceleration * dt;
   } else if (backward) {
-    state.speed -= (state.speed > 0 ? brakeDeceleration : 10) * dt;
+    if (state.speed > -maxReverseSpeed) {
+      state.speed = Math.max(-maxReverseSpeed, state.speed - (state.speed > 0 ? brakeDeceleration : 10) * dt);
+    } else {
+      state.speed = THREE.MathUtils.damp(state.speed, -maxReverseSpeed, 3, dt);
+    }
   } else {
     // Resistencia aerodinámica (crece con la velocidad) y rodadura.
     const drag = 0.0019 * state.speed * Math.abs(state.speed) + 0.052 * state.speed;
     state.speed -= drag * dt;
     if (Math.abs(state.speed) < 0.08) state.speed = 0;
   }
-  state.speed = THREE.MathUtils.clamp(state.speed, -maxReverseSpeed, maxSpeed);
+  // El límite de reversa restringe el motor, no el impulso de un choque.
+  state.speed = Math.min(maxSpeed, state.speed);
 
   if (turboActive) state.turbo = Math.max(0, state.turbo - 27 * dt);
   else state.turbo = Math.min(100, state.turbo + 11 * dt);
@@ -785,35 +864,7 @@ function update(dt) {
     state.yaw += yawRate * dt;
   }
 
-  const direction = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
-
-  const previous = car.position.clone();
-  car.position.addScaledVector(direction, state.speed * dt);
-  // Impide que el morro y la cámara entren en otro monoplaza.
-  for (const rival of rivalesIA) {
-    if (car.position.distanceToSquared(rival.auto.position)>49) continue;
-    const local = car.position.clone().sub(rival.auto.position).applyQuaternion(rival.auto.quaternion.clone().invert());
-    if (Math.abs(local.x)<2.25 && Math.abs(local.z)<6.4 &&
-        car.position.distanceToSquared(rival.auto.position)<previous.distanceToSquared(rival.auto.position)) {
-      car.position.copy(previous);
-      state.speed = Math.min(Math.max(0,state.speed),rival.velocidad);
-      break;
-    }
-  }
-  // Consulta de pista de alta resolución (1800 segmentos precalculados).
-  // Evita el muestreo grueso de 240 puntos que provocaba saltos verticales
-  // y usa la misma referencia geométrica que el sistema de colisiones.
-  let nearestTrack = monacoTrack.getNearestTrackPoint(car.position);
-  const limit = nearestTrack.halfWidth - 1.16;
-  if (nearestTrack.distance > limit) {
-    const side = Math.sign(nearestTrack.lateralDistance);
-    car.position.copy(nearestTrack.point).addScaledVector(nearestTrack.lateral,side*(limit-.15));
-    const tangent = nearestTrack.tangent;
-    const heading = Math.atan2(-tangent.x,-tangent.z);
-    state.yaw = heading + (direction.dot(tangent)<0 ? Math.PI : 0);
-    state.speed *= .55;
-    state.steer = 0;
-  }
+  const nearestTrack = moveCar(dt);
   const nearestT = nearestTrack.t;
   if(dt){
     const diff = nearestT - state.lastT;
@@ -869,9 +920,10 @@ function update(dt) {
     }
   }
 
+  if (!renderFrame) return;
   car.userData.flapDRS.rotation.x = turboActive ? -0.35 : 0;
 
-  const kmh = Math.round(Math.abs(state.speed) * 3.6);
+  const kmh = Math.round(Math.hypot(state.speed, state.slip) * 3.6);
   speedElement.innerHTML = kmh + ' <span>KM/H</span>';
   const gear = kmh < 3 ? 'N' : String(Math.min(8, Math.floor(kmh / 40) + 1));
   const selectedGear = state.speed < -.5 ? 'R' : gear;
