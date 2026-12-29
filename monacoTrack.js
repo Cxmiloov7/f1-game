@@ -1101,7 +1101,28 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   }
   // Comprobar el radio completo contra todos los tramos, incluidos los
   // ramales próximos de una horquilla. Se reserva un margen de interpolación.
+  // Tribuna del puerto. Dos alas separadas por el acceso a la Piscine.
+  // El radio interior de la chicane no admite las catorce filas completas.
+  const portWings=[[2414,2572,10],[2594,2618,2]];
+  function seatLine(m,depth){
+    const f=getFrameAtDistance(m/3337);
+    return f.center.addScaledVector(f.lateral,-f.width-2.7-depth);
+  }
+  const portRows=14, rowPitch=.82;
+  const reserved=[];
+  for(const [a,b] of portWings){
+    for(let m=a;m<=b;m+=2){
+      reserved.push(new THREE.Line3(seatLine(m,0),seatLine(m,portRows*rowPitch)));
+    }
+  }
+  const probe=new THREE.Vector3(),closest=new THREE.Vector3();
+  function inPortStand(x,z,r){
+    if(x< -475 || x> -390 || z<285 || z>525) return false;
+    probe.set(x,0,z);
+    return reserved.some(line=>line.closestPointToPoint(probe,true,closest).distanceToSquared(probe)<(r+1.6)**2);
+  }
   function freeSite(p,radius){
+    if(inPortStand(p.x,p.z,radius)) return false;
     if(atSea(p.x,p.z)||hasBuilding(p.x,p.z,radius)||
        Math.hypot(p.x-casinoCenter.x,p.z-casinoCenter.z)<28+radius) return false;
     for(let i=0;i<collisionSegments.length;i++){
@@ -1409,7 +1430,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   // Reservar también la parte trasera de las carpas fuera de las parcelas.
   for(let i=trees.length-1;i>=0;i--){
     const p=trees[i];
-    if(mediaSites.some(({center:c})=>Math.hypot(c.x-p.x,c.z-p.z)<8)) trees.splice(i,1);
+    if(inPortStand(p.x,p.z,4.3)||mediaSites.some(({center:c})=>Math.hypot(c.x-p.x,c.z-p.z)<8)) trees.splice(i,1);
   }
   // Grupos de aficionados a pie tras la valla, dejando huecos de paso.
   const pavementFans=[];
@@ -1435,7 +1456,91 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
         flag:sampleFan()<.16});
     }
   }
-  addGrandstands(group,stands.concat(terraces),balconyFans,pavementFans,waterTime);
+  // Escalones continuos sobre la curva, con pasillos y barandas de acero.
+  const audience=[];
+  const deckMat=new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide});
+  const railsMat=new THREE.MeshLambertMaterial({color:0xd2d6dc});
+  let portSeed=397;
+  const roll=()=>((portSeed=Math.imul(portSeed,1664525)+1013904223>>>0)/4294967296);
+  for(const [a,b,bays] of portWings){
+    const vertices=[],colors=[],rails=[];
+    function quad(p,q,r,s,hex){
+      const c=new THREE.Color(hex);
+      for(const v of [p,q,r,p,r,s]){
+        vertices.push(v.x,v.y,v.z);
+        colors.push(c.r,c.g,c.b);
+      }
+    }
+    function rail(p,q,size){
+      const axis=q.clone().sub(p);
+      dummy.position.lerpVectors(p,q,.5);
+      dummy.scale.set(size,axis.length(),size);
+      dummy.quaternion.setFromUnitVectors(UP,axis.normalize());
+      dummy.updateMatrix();
+      rails.push(dummy.matrix.clone());
+    }
+    const rise=.54,first=1.85;
+    for(let bay=0;bay<bays;bay++){
+      const start=a+(b-a)*bay/bays,span=(b-a)/bays;
+      const edge=(u,row,y)=>seatLine(start+span*u,row*rowPitch).setY(y);
+      const cuts=[0,.05,.2,.35,.5,.65,.8,.95,1];
+      for(let row=0;row<portRows;row++){
+        const y=first+rise*row;
+        for(let k=1;k<cuts.length;k++){
+          const l=cuts[k-1],r=cuts[k],aisle=k===1||k===cuts.length-1;
+          function face(depth,low,high,color){
+            quad(edge(l,depth,low),edge(r,depth,low),edge(r,depth,high),edge(l,depth,high),color);
+          }
+          function tread(d,e,h,color){
+            quad(edge(l,d,h),edge(r,d,h),edge(r,e,h),edge(l,e,h),color);
+          }
+          if(!row){
+            face(0,-1,.8,0x303744);
+            face(0,.8,1.03,0xffffff);
+            face(0,1.03,first,0xc41431);
+          }else face(row,y-rise,y,aisle?0xe6b758:0x303845);
+          tread(row,row+.08,y,aisle?0xffcc51:0xbec6ce);
+          tread(row+.08,row+1,y,aisle?0x929aa4:0x525d69);
+          if(row===portRows-1){
+            face(row+1,-1,y,0x424955);
+            face(row+1,y,y+.65,0xb8122a);
+          }
+        }
+        for(const side of [0,1]){
+          if(side?bay!==bays-1:bay!==0)continue;
+          quad(edge(side,row,-1),edge(side,row+1,-1),edge(side,row+1,y),edge(side,row,y),0x687381);
+          rail(edge(side,row,y+1),edge(side,row+1,y+1+rise),.065);
+          rail(edge(side,row,y),edge(side,row,y+1),.055);
+        }
+        const path=new THREE.CatmullRomCurve3(cuts.map(u=>edge(u,row+.5,y)));
+        const seats=Math.floor((path.getLength()-1.65)/.65);
+        for(let j=0;j<seats;j++){
+          if(roll()<.045)continue;
+          const u=(.825+(j+.5)*(path.getLength()-1.65)/seats)/path.getLength();
+          const position=path.getPointAt(u),dir=path.getTangentAt(u);
+          audience.push({position,yaw:Math.atan2(dir.z,-dir.x),flag:roll()<(row===portRows-1?.32:.065)});
+        }
+      }
+      for(const [depth,h] of [[0,first],[portRows,first+rise*(portRows-1)]]){
+        for(let i=0;i<8;i++){
+          rail(edge(i/8,depth,h),edge(i/8,depth,h+1.1),.06);
+          for(const dy of [.54,1.1])rail(edge(i/8,depth,h+dy),edge((i+1)/8,depth,h+dy),.055);
+        }
+      }
+    }
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+    geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    geo.computeVertexNormals();
+    const deck=new THREE.Mesh(geo,deckMat);
+    deck.name='Grande_Tribune_Port_'+a;
+    deck.castShadow=deck.receiveShadow=true;
+    const steel=new THREE.InstancedMesh(new THREE.BoxGeometry(),railsMat,rails.length);
+    steel.name='Barres_Port_'+a;
+    rails.forEach((matrix,i)=>steel.setMatrixAt(i,matrix));
+    group.add(deck,steel);
+  }
+  addGrandstands(group,stands.concat(terraces),balconyFans,pavementFans,waterTime,audience);
   for(const palm of [true,false]){
     const sites=trees.filter(t=>t.palm===palm);
     if(!sites.length) continue;
@@ -2083,7 +2188,7 @@ function addYachts(group, berths, mapScale, waterY) {
 }
 
 // Colores de camiseta por instancia, piel y postura independientes de la camiseta.
-function addGrandstands(root,stands,balconyFans,pavementFans,clock){
+function addGrandstands(root,stands,balconyFans,pavementFans,clock,audience){
   let seed=713;
   const rand=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296);
   const shirts=[0xe51a27,0xffffff,0x163269,0xff8210,0x03968f,0x2666c2,0xffcc34,0x252633,0xf6ece0];
@@ -2203,10 +2308,10 @@ function addGrandstands(root,stands,balconyFans,pavementFans,clock){
   // Compartir la geometría del público de las gradas. Cada zona tiene
   // su propio atributo de estilo para que el culling conserve las instancias.
   const sectors=new Map();
-  for(const list of [balconyFans,pavementFans]){
+  for(const list of [balconyFans,pavementFans,audience]){
     for(const person of list){
       const p=person.position;
-      const key=Math.floor(p.x/95)+'_'+Math.floor(p.z/95);
+      const key=list===audience?'Port_'+Math.floor(p.z/45):Math.floor(p.x/95)+'_'+Math.floor(p.z/95);
       if(!sectors.has(key)) sectors.set(key,{people:[],flags:[],balconies:0});
       const cell=sectors.get(key);
       cell.people.push(person);
@@ -2262,7 +2367,7 @@ function addGrandstands(root,stands,balconyFans,pavementFans,clock){
     const crowd=fanBatch(people.length);
     crowd.name='Public_Rue_'+key;
     crowd.userData.balconies=balconies;
-    crowd.userData.maxDistance=145;
+    crowd.userData.maxDistance=key.startsWith('Port_')?220:145;
     people.forEach(({position,yaw,flag},i)=>{
       const h=.92+rand()*.16;
       pose.position.copy(position);
@@ -2280,7 +2385,7 @@ function addGrandstands(root,stands,balconyFans,pavementFans,clock){
     if(!flags.length) continue;
     const waving=new THREE.InstancedMesh(flagGeo,flagMat,flags.length);
     waving.name='Drapeaux_'+key;
-    waving.userData.maxDistance=145;
+    waving.userData.maxDistance=crowd.userData.maxDistance;
     flags.forEach((matrix,i)=>waving.setMatrixAt(i,matrix));
     waving.computeBoundingBox();
     root.add(waving);
