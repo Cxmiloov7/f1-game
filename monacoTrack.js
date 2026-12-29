@@ -1103,21 +1103,27 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   // ramales próximos de una horquilla. Se reserva un margen de interpolación.
   // Tribuna del puerto. Dos alas separadas por el acceso a la Piscine.
   // El radio interior de la chicane no admite las catorce filas completas.
-  const portWings=[[2414,2572,10],[2594,2618,2]];
+  // Inicio, fin, sectores y filas. El tramo junto al agua dispone de
+  // 6.62 m detrás del frente y deja 0.88 m libres con siete filas.
+  const portWings=[
+    [2414,2572,10,14],[2594,2618,2,14],
+    [2618.1,2682,4,7],[2682.1,2698,1,14]
+  ];
   function seatLine(m,depth){
     const f=getFrameAtDistance(m/3337);
     return f.center.addScaledVector(f.lateral,-f.width-2.7-depth);
   }
-  const portRows=14, rowPitch=.82;
+  const rowPitch=.82;
   const reserved=[];
-  for(const [a,b] of portWings){
-    for(let m=a;m<=b;m+=2){
+  for(const [a,b,,portRows] of portWings){
+    for(let i=0,n=Math.ceil((b-a)/2);i<=n;i++){
+      const m=a+(b-a)*i/n;
       reserved.push(new THREE.Line3(seatLine(m,0),seatLine(m,portRows*rowPitch)));
     }
   }
   const probe=new THREE.Vector3(),closest=new THREE.Vector3();
   function inPortStand(x,z,r){
-    if(x< -475 || x> -390 || z<285 || z>525) return false;
+    if(x< -475 || x> -375 || z<285 || z>610) return false;
     probe.set(x,0,z);
     return reserved.some(line=>line.closestPointToPoint(probe,true,closest).distanceToSquared(probe)<(r+1.6)**2);
   }
@@ -1462,7 +1468,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   const railsMat=new THREE.MeshLambertMaterial({color:0xd2d6dc});
   let portSeed=397;
   const roll=()=>((portSeed=Math.imul(portSeed,1664525)+1013904223>>>0)/4294967296);
-  for(const [a,b,bays] of portWings){
+  for(const [a,b,bays,portRows] of portWings){
     const vertices=[],colors=[],rails=[];
     function quad(p,q,r,s,hex){
       const c=new THREE.Color(hex);
