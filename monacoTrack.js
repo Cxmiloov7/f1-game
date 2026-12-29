@@ -630,7 +630,56 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   const waterGeometry = new THREE.PlaneGeometry(3900, 3900, 1, 1);
   waterGeometry.rotateX(-Math.PI / 2);
   const waterTime={value:0};
-  const boats=addYachts(group,berths,scale,portWaterHeight);
+  // Amarres adicionales en coordenadas locales de monacoGeo, antes de escalar.
+  // [x, z, rumbo, escala]. Rectángulos de seguridad con 0.85 m de margen
+  // por lado frente a la costa, los pantalanes y los otros cascos.
+  const tracksideBerths=[
+    [-185.12,276.4,0.151,0.73],
+    [-221.1,278.72,0.135,0.8],
+    [-242.71,281.77,0.135,0.73],
+    [-264.32,284.76,0.137,0.8],
+    [-285.95,287.71,0.137,0.73],
+    [-307.49,290.62,0.144,0.8],
+    [-328.62,294.18,0.175,0.73],
+    [-348.89,296.93,0.127,0.73],
+    [-370.55,299.6,0.127,0.8],
+    [-389.61,313.65,-0.527,0.89],
+    [-393.73,321.22,-0.466,0.8],
+    [-397.05,328.02,-0.449,0.8],
+    [-400.24,334.75,-0.426,0.73],
+    [-403.53,342.72,-0.365,0.89],
+    [-406.21,350.77,-0.298,0.8],
+    [-408.38,358.03,-0.281,0.8],
+    [-410.61,366.67,-0.234,0.8],
+    [-412.34,375.13,-0.174,0.8],
+    [-413.58,383.81,-0.12,0.8],
+    [-414.41,392.38,-0.059,0.89],
+    [-414.52,401.09,-0.004,0.89],
+    [-414.38,410.17,0.035,0.89],
+    [-413.91,419.33,0.07,0.89],
+    [-386.99,449.11,2.273,0.8],
+    [-384.65,481.42,1.681,0.8],
+    [-374.76,498.63,1.755,0.73],
+    [-369.55,550.17,1.754,0.8],
+    [-364.96,572.59,1.806,0.8],
+    [-47.25,259.57,-1.36,0.73],
+    [-56.38,261.29,-1.401,0.8],
+    [-64.38,261.67,-1.401,0.73],
+    [-72.17,263.02,-1.4,0.73],
+    [-79.77,264.36,-1.393,0.73],
+    [-87.54,265.75,-1.392,0.8],
+    [-95.36,267.1,-1.392,0.8],
+    [-103.31,268.43,-1.396,0.8],
+    [-111.4,269.7,-1.403,0.8],
+    [-151.94,284.14,0.133,0.8],
+    [-180.27,283.7,0.097,0.8],
+    [-358.18,624.8,1.908,0.89],
+    [-353.86,647.16,2,0.73],
+    [-339.71,660.41,2.045,0.73],
+    [-331.54,680.26,2.258,0.73],
+    [-314.67,692.5,2.532,0.73]
+  ];
+  const boats=addYachts(group,berths.concat(tracksideBerths),scale,portWaterHeight);
   const water = new THREE.Mesh(waterGeometry,harbourMaterial(boats,solarDirection,waterTime));
   water.name = 'Monaco_Harbour_Water';
   water.position.set(0, portWaterHeight, 300);
@@ -2238,11 +2287,11 @@ function addYachts(group, berths, mapScale, waterY) {
     if(pieces===hull) hulls=batch;
     batch.castShadow=pieces===hull || pieces===deck;
     batch.receiveShadow=pieces!==glass;
-    berths.forEach(([x,z,yaw],i)=>{
-      const size=.83+((i*7)%11)*.017;
+    berths.forEach(([x,z,yaw,customSize],i)=>{
+      const size=customSize??(.83+((i*7)%11)*.017);
       dummy.position.set(x*mapScale,waterY,z*mapScale);
       dummy.rotation.set(0,yaw+(i%5===2?Math.PI:0),0);
-      dummy.scale.set(size,.91+(i%4)*.043,size);
+      dummy.scale.set(size,customSize ? size*1.08 : .91+(i%4)*.043,size);
       dummy.updateMatrix();
       batch.setMatrixAt(i,dummy.matrix);
       if(pieces===hull) batch.setColorAt(i,new THREE.Color(paints[i%paints.length]));
