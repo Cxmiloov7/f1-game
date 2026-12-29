@@ -1,7 +1,7 @@
 import { surface } from './pbr.js';
 import * as THREE from 'three';
 
-import {route,coast,piers,berths,pool,pitLane,footprints} from './monacoGeo.js';
+import {route,coast,piers,berths,pool,pitLane,footprints,streets,parks,parkTrees} from './monacoGeo.js';
 
 export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,25).normalize()) {
   const group = new THREE.Group();
@@ -323,20 +323,27 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     environmentSamples.push({ u, center: frame.center, lateral: frame.lateral });
   }
 
-  function nearestEnvironmentSample(x, z) {
-    let best = environmentSamples[0];
-    let bestSq = Infinity;
-    for (let i = 0; i < environmentSamples.length; i++) {
-      const sample = environmentSamples[i];
-      const dx = x - sample.center.x;
-      const dz = z - sample.center.z;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < bestSq) {
-        bestSq = d2;
-        best = sample;
-      }
+  // Búsqueda exacta en el muestreo de la pista para el terreno ampliado.
+  function splitSamples(samples,axis){
+    if(!samples.length) return null;
+    samples.sort((a,b)=>a.center[axis]-b.center[axis]);
+    const half=samples.length>>1,next=axis==='x'?'z':'x';
+    return {sample:samples[half],axis,left:splitSamples(samples.slice(0,half),next),
+      right:splitSamples(samples.slice(half+1),next)};
+  }
+  const searchTree=splitSamples(environmentSamples.slice(),'x');
+  function nearestEnvironmentSample(x,z){
+    let best,bestSq=Infinity;
+    function visit(node){
+      if(!node) return;
+      const p=node.sample.center,dx=x-p.x,dz=z-p.z,dist=dx*dx+dz*dz;
+      if(dist<bestSq){best=node.sample;bestSq=dist;}
+      const delta=node.axis==='x'?dx:dz;
+      visit(delta<0?node.left:node.right);
+      if(delta*delta<=bestSq) visit(delta<0?node.right:node.left);
     }
-    return { sample: best, distance: Math.sqrt(bestSq) };
+    visit(searchTree);
+    return {sample:best,distance:Math.sqrt(bestSq)};
   }
 
   // El terreno se extiende más allá de la huella GPS. Cada vértice sigue
@@ -355,16 +362,16 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     }
     return sea;
   }
-  const terrainWidth = 1120;
-  const terrainDepth = 1380;
-  const terrainSegments = 200;
+  const terrainWidth = 2200;
+  const terrainDepth = 2340;
+  const terrainSegments = 352;
   const terrainGeometry = new THREE.PlaneGeometry(
     terrainWidth, terrainDepth, terrainSegments, terrainSegments
   );
   terrainGeometry.rotateX(-Math.PI / 2);
   const terrainPositions = terrainGeometry.attributes.position;
-  const terrainCenterX = -105;
-  const terrainCenterZ = 295;
+  const terrainCenterX = -180;
+  const terrainCenterZ = 380;
   const portWaterHeight = -1.5;
 
   for (let i = 0; i < terrainPositions.count; i++) {
@@ -373,7 +380,11 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     const nearest = nearestEnvironmentSample(x, z);
     const localTrackY = nearest.sample.center.y - 0.45;
     const hillBlend = THREE.MathUtils.smoothstep(nearest.distance, 45, 260);
-    const distantHillY = 5 + 24 * hillBlend;
+    // Relieve aproximado. El trazado y sus cotas tienen prioridad.
+    const inland=THREE.MathUtils.clamp((-x-z*.72+310)*.17,0,178);
+    const oldTown=Math.hypot((x+418)/320,(z-997)/200);
+    const palace=56*(1-THREE.MathUtils.smoothstep(oldTown,.78,1.02));
+    const distantHillY = Math.max(1.4+inland, palace);
     let y = THREE.MathUtils.lerp(localTrackY, distantHillY, hillBlend);
 
     // Dos ramales de la horquilla pasan a cotas distintas muy cerca.
@@ -390,40 +401,74 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   terrainGeometry.computeVertexNormals();
 
   const pavement=surface('concrete');
-  const terrainUV=terrainGeometry.attributes.uv;
-  const sandTint=[];
-  const dry=new THREE.Color(0xd4bd98),wet=new THREE.Color(0x87745d);
-  const grainTint=new THREE.Color();
-  for(let i=0;i<terrainUV.count;i++){
-    const x=terrainPositions.getX(i),z=terrainPositions.getZ(i);
-    const damp=1-THREE.MathUtils.smoothstep(terrainPositions.getY(i)-portWaterHeight,.12,1.28);
-    grainTint.copy(dry).lerp(wet,damp).multiplyScalar(.91+.08*Math.sin(x*.18+z*.29)+.05*Math.cos(z*.49-x*.23));
-    sandTint.push(grainTint.r,grainTint.g,grainTint.b);
-    terrainUV.setXY(i,x/4.2,z/4.2);
+  // Una máscara en coordenadas locales sigue cada triángulo sin z-fighting.
+  // R = calzada, G = parque, B = camino peatonal.
+  const city=document.createElement('canvas');
+  city.width=city.height=navigator.maxTouchPoints>0?2048:4096;
+  const ctxCity=city.getContext('2d',{alpha:false});
+  ctxCity.scale(city.width/terrainWidth,city.height/terrainDepth);
+  ctxCity.translate(terrainWidth/2-terrainCenterX,terrainDepth/2-terrainCenterZ);
+  ctxCity.scale(scale,scale);
+  ctxCity.lineJoin=ctxCity.lineCap='round';
+  function trace(flat,closed){
+    ctxCity.beginPath();
+    for(let i=0;i<flat.length;i+=2) ctxCity.lineTo(flat[i],flat[i+1]);
+    if(closed) ctxCity.closePath();
   }
-  terrainGeometry.setAttribute('color',new THREE.Float32BufferAttribute(sandTint,3));
-  const terrain = new THREE.Mesh(
-    terrainGeometry,
-    new THREE.MeshStandardMaterial({ ...surface('sand'),vertexColors:true,envMapIntensity:.42,
-      normalScale:new THREE.Vector2(.73,.73) })
-  );
-  // Mezclar piedra en los cortes empinados sin otra capa de geometría.
+  ctxCity.fillStyle='#00ff00';
+  for(const ring of parks){trace(ring,true);ctxCity.fill();}
+  for(const walk of [1,0]){
+    ctxCity.strokeStyle=walk?'#0000ff':'#ff0000';
+    for(const [width,foot,path,closed] of streets){
+      if(foot!==walk) continue;
+      trace(path,closed);
+      ctxCity.lineWidth=width;
+      ctxCity.stroke();
+    }
+  }
+  const mask=new THREE.CanvasTexture(city);
+  mask.flipY=false;
+  mask.anisotropy=4;
+  mask.name='OSM_Monte_Carlo';
+  const terrainUV=terrainGeometry.attributes.uv;
+  for(let i=0;i<terrainUV.count;i++){
+    terrainUV.setXY(i,terrainPositions.getX(i)/8,terrainPositions.getZ(i)/8);
+  }
+  const terrain=new THREE.Mesh(terrainGeometry,new THREE.MeshStandardMaterial({
+    ...pavement,color:0xb8b5ae,envMapIntensity:.45,normalScale:new THREE.Vector2(.48,.48)
+  }));
   terrain.material.onBeforeCompile=shader=>{
-    shader.uniforms.rockMap={value:surface('limestone').map};
-    shader.vertexShader='varying vec3 groundPoint; varying vec3 slopeNormal;\n'+shader.vertexShader
+    Object.assign(shader.uniforms,{
+      cityMask:{value:mask}, citySize:{value:new THREE.Vector2(terrainWidth,terrainDepth)},
+      rockMap:{value:surface('limestone').map},walkTint:{value:new THREE.Color(0x9e9b95)},
+      parkTint:{value:new THREE.Color(0x3d5e36)},streetTint:{value:new THREE.Color(0x45484b)}
+    });
+    shader.vertexShader='varying vec3 groundPoint;\n'+shader.vertexShader
       .replace('#include <begin_vertex>',`
         #include <begin_vertex>
         groundPoint=position;
-        slopeNormal=normal;
       `);
-    shader.fragmentShader='uniform sampler2D rockMap; varying vec3 groundPoint; varying vec3 slopeNormal;\n'+shader.fragmentShader
-      .replace('#include <color_fragment>',`
-        #include <color_fragment>
-        vec3 incline=abs(normalize(slopeNormal));
-        float cliff=1.-smoothstep(.68,.93,incline.y);
-        vec2 rockUV=vec2(incline.x>incline.z?groundPoint.z:groundPoint.x,groundPoint.y)/6.;
-        diffuseColor.rgb=mix(diffuseColor.rgb,texture2D(rockMap,rockUV).rgb*vec3(.52,.51,.48),cliff);
-      `);
+    shader.fragmentShader=`
+      varying vec3 groundPoint;
+      uniform sampler2D rockMap,cityMask;
+      uniform vec2 citySize;
+      uniform vec3 walkTint,parkTint,streetTint;
+    `+shader.fragmentShader.replace('#include <map_fragment>',`
+      #include <map_fragment>
+      vec3 cover=texture2D(cityMask,groundPoint.xz/citySize+.5).rgb;
+      vec3 slope=abs(normalize(cross(dFdx(groundPoint),dFdy(groundPoint))));
+      float cliff=1.-smoothstep(.28,.56,slope.y);
+      vec2 rockUV=vec2(slope.x>slope.z?groundPoint.z:groundPoint.x,groundPoint.y)/6.;
+      float detail=texture2D(map,vMapUv*2.7).r;
+      diffuseColor.rgb=mix(diffuseColor.rgb,walkTint*(.72+.28*detail),cover.b);
+      diffuseColor.rgb=mix(diffuseColor.rgb,parkTint*(.54+.57*detail),cover.g);
+      diffuseColor.rgb=mix(diffuseColor.rgb,streetTint*(.8+.22*detail),cover.r);
+      diffuseColor.rgb=mix(diffuseColor.rgb,texture2D(rockMap,rockUV).rgb*vec3(.44,.43,.39),cliff);
+    `).replace('#include <normal_fragment_maps>',`
+      vec3 pavedNormal=normal;
+      #include <normal_fragment_maps>
+      normal=normalize(mix(normal,pavedNormal,.92*max(cover.r,cover.g)));
+    `);
   };
   terrain.name = 'Monaco_Relief_City_Terrain';
   terrain.position.set(terrainCenterX, 0, terrainCenterZ);
@@ -431,7 +476,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   group.add(terrain);
 
   // Mar Mediterráneo y Port Hercule.
-  const waterGeometry = new THREE.PlaneGeometry(1600, 1750, 1, 1);
+  const waterGeometry = new THREE.PlaneGeometry(3900, 3900, 1, 1);
   waterGeometry.rotateX(-Math.PI / 2);
   const waterTime={value:0};
   const boats=addYachts(group,berths,scale,portWaterHeight);
@@ -441,15 +486,49 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   water.receiveShadow = true;
   group.add(water);
 
-  function slab(flat, top, depth, color, name){
-    const shape=new THREE.Shape(outline(flat));
-    const geo=new THREE.ExtrudeGeometry(shape,{depth,bevelEnabled:false});
+  // Los bordes se desplazan hacia el interior según la orientación de cada anillo.
+  const stripes=[],bollards=[];
+  function slab(flat,top,depth,color,name,isPier=false){
+    const ring=outline(flat);
+    const geo=new THREE.ExtrudeGeometry(new THREE.Shape(ring),{depth,bevelEnabled:false});
     geo.rotateX(Math.PI/2);
-    const mesh=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color}));
-    mesh.name=name; mesh.position.y=top; mesh.receiveShadow=true; mesh.castShadow=true;
+    if(isPier){
+      const {position,normal,uv}=geo.attributes;
+      for(let i=0;i<position.count;i++){
+        const x=position.getX(i),y=position.getY(i),z=position.getZ(i);
+        uv.setXY(i,(Math.abs(normal.getX(i))>.7?z:x)/5,(Math.abs(normal.getY(i))>.7?z:y)/5);
+      }
+      const sign=THREE.ShapeUtils.isClockWise(ring)?-1:1;
+      for(let i=0;i<ring.length;i++){
+        const a=ring[i],b=ring[(i+1)%ring.length],length=a.distanceTo(b);
+        if(length<3) continue;
+        const dx=(b.x-a.x)/length,dz=(b.y-a.y)/length;
+        const edge=(s,inset)=>[a.x+dx*s-sign*dz*inset,top+.015,a.y+dz*s+sign*dx*inset];
+        const p=edge(.28,.22),q=edge(length-.28,.22),r=edge(length-.28,.34),s=edge(.28,.34);
+        stripes.push(...p,...q,...r,...p,...r,...s);
+        for(let d=5;d<length-1;d+=12){
+          const [x,y,z]=edge(d,.5);
+          if(!bollards.some(v=>(v.x-x)**2+(v.z-z)**2<4)) bollards.push(new THREE.Vector3(x,y,z));
+        }
+      }
+    }
+    const mesh=new THREE.Mesh(geo,new THREE.MeshStandardMaterial(isPier?{...pavement,color}:{color}));
+    mesh.name=name;mesh.position.y=top;mesh.receiveShadow=mesh.castShadow=true;
     group.add(mesh);
   }
-  for (const pier of piers) slab(pier,-.16,2.3,0xb2a698,'Port Hercule');
+  for(const pier of piers) slab(pier,-.16,2.3,0xc8c4bc,'Port Hercule',true);
+  const markings=new THREE.BufferGeometry();
+  markings.setAttribute('position',new THREE.Float32BufferAttribute(stripes,3));
+  markings.computeVertexNormals();
+  const dockLines=new THREE.Mesh(markings,new THREE.MeshLambertMaterial({color:0xffd363,side:THREE.DoubleSide}));
+  dockLines.name='Quai_Lignes';dockLines.receiveShadow=true;group.add(dockLines);
+  const bollardShape=[[0,0],[.28,0],[.28,.08],[.16,.1],[.16,.38],[.24,.4],[.24,.48],[0,.48]];
+  const mooring=new THREE.InstancedMesh(new THREE.LatheGeometry(bollardShape.map(p=>new THREE.Vector2(...p)),10),
+    new THREE.MeshStandardMaterial({color:0x33383a,metalness:.6,roughness:.55}),bollards.length);
+  mooring.name='Quai_Bollards';
+  bollards.forEach((p,i)=>mooring.setMatrixAt(i,new THREE.Matrix4().makeTranslation(p.x,p.y,p.z)));
+  mooring.castShadow=mooring.receiveShadow=true;
+  group.add(mooring);
   slab(pool[0],.14,1.2,0x1eabc8,'Stade Nautique Rainier III');
   // Vía de boxes visual. El recorrido de carrera conserva las barreras.
   const pit=new THREE.CatmullRomCurve3(pitLane.map(([x,z])=>new THREE.Vector3(x*scale,0,z*scale)));
@@ -542,7 +621,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
       }
     }
     if(!street) panel(0,bottom,length,top-bottom,0,tint);
-    if(length<1.65) return;
+    if(length<1.65 || top-base<2.6) return;
     const floors=Math.max(1,Math.round((top-base)/3.4));
     const rise=(top-base)/floors;
     const bays=Math.max(1,Math.round(length/3.55)),span=length/bays;
@@ -677,19 +756,44 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   const glassMaterial=new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,
     ...surface("window"),metalness:0,envMapIntensity:1.05});
   const roofs = new THREE.MeshStandardMaterial({color:0x676c72,side:THREE.DoubleSide});
+  // Ventanas de fondo horneadas en una textura reutilizable por barrio.
+  const farCanvas=document.createElement('canvas');
+  farCanvas.width=farCanvas.height=128;
+  const paintFar=farCanvas.getContext('2d');
+  paintFar.fillStyle='#efefef';paintFar.fillRect(0,0,128,128);
+  for(let i=0;i<4;i++){
+    const x=15+64*(i%2),y=11+64*Math.floor(i/2);
+    paintFar.fillStyle='#999999';paintFar.fillRect(x-1,y-2,36,47);
+    paintFar.fillStyle=i%3?'#52606a':'#75828c';paintFar.fillRect(x,y,34,41);
+    paintFar.fillStyle='#d7dbdc';paintFar.fillRect(x+16,y,2,41);paintFar.fillRect(x-3,y+41,40,4);
+  }
+  const farMap=new THREE.CanvasTexture(farCanvas);
+  farMap.wrapS=farMap.wrapT=THREE.RepeatWrapping;farMap.colorSpace=THREE.SRGBColorSpace;
+  const skyline=new THREE.MeshLambertMaterial({map:farMap,vertexColors:true,side:THREE.DoubleSide});
   for (const [id,[height,ring,inside]] of footprints.entries()) {
     const pts = outline(ring);
     const center = new THREE.Box2().setFromPoints(pts).getCenter(new THREE.Vector2());
-    const zone=Math.floor(center.x/95)+'_'+Math.floor(center.y/95);
-    const batch=buildingBatch(zone,id%3===1);
-    const base = nearestEnvironmentSample(center.x,center.y).sample.center.y;
-    const top = base + (height || 14 + (id*7)%19);
-    const bottom = Math.min(base-5,...pts.map(p=>nearestEnvironmentSample(p.x,p.y).sample.center.y-2));
+    const nearest=nearestEnvironmentSample(center.x,center.y);
+    const distant=nearest.distance>82;
+    const zone=distant?'far_'+Math.floor(center.x/180)+'_'+Math.floor(center.y/180):
+      Math.floor(center.x/95)+'_'+Math.floor(center.y/95);
+    const batch=buildingBatch(zone,!distant && id%3===1);
+    const levels=pts.map(p=>terrainY(p.x,p.y));
+    const base=Math.max(terrainY(center.x,center.y),...levels);
+    const top=base+(height || (center.y>800?10+(id*7)%7:14+(id*7)%19));
+    const bottom=Math.min(...levels)-2;
     // Las terrazas corridas proyectan más sombra y reciben una base clara.
     const tint = new THREE.Color(id%3===0 ? [0xf1f1ee,0xc7cacf,0xdde0e2][(id/3)%3] : palette[id%palette.length]);
     const sign=THREE.ShapeUtils.isClockWise(pts)?-1:1;
     for(let j=0;j<pts.length;j++){
-      facade(pts[j],pts[(j+1)%pts.length],sign,base,top,bottom,id,j,batch,tint);
+      const a=pts[j],b=pts[(j+1)%pts.length];
+      if(!distant) facade(a,b,sign,base,top,bottom,id,j,batch,tint);
+      else{
+        const u=Math.max(.5,Math.round(a.distanceTo(b)/3.4)*.5),v=Math.max(.5,Math.round((top-bottom)/3.3)*.5);
+        batch.v.push(a.x,bottom,a.y,b.x,bottom,b.y,b.x,top,b.y,b.x,top,b.y,a.x,top,a.y,a.x,bottom,a.y);
+        batch.uv.push(0,0,u,0,u,v,u,v,0,v,0,0);
+        for(let k=0;k<6;k++)batch.colors.push(tint.r,tint.g,tint.b);
+      }
     }
     for(const triangle of THREE.ShapeUtils.triangulateShape(pts,[])){
       for(const i of triangle) batch.roof.push(pts[i].x,top,pts[i].y);
@@ -722,9 +826,10 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
         geo.setAttribute('uv',new THREE.Float32BufferAttribute(b.uv,2));
       }
       geo.computeVertexNormals();
-      const mesh=new THREE.Mesh(geo,isRoof?roofs:key.endsWith('_stone')?masonry:walls);
+      const mesh=new THREE.Mesh(geo,isRoof?roofs:key.startsWith('far_')?skyline:key.endsWith('_stone')?masonry:walls);
       mesh.name=(isRoof?'Toits_':'Facades_')+key;
       mesh.castShadow=mesh.receiveShadow=true;
+      if(key.startsWith('far_')) mesh.userData.landscape=true;
       group.add(mesh);
     }
   }
@@ -750,7 +855,9 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     group.add(mesh);
   }
   districts.clear();
-  const plots=footprints.map(([,ring])=>new THREE.Box2().setFromPoints(outline(ring)).expandByScalar(1.8));
+  const plots=footprints.map(([,ring])=>new THREE.Box2().setFromPoints(outline(ring)).expandByScalar(1.8))
+    .filter(box=>{const p=box.getCenter(new THREE.Vector2());
+      return nearestEnvironmentSample(p.x,p.y).distance<48+box.getSize(new THREE.Vector2()).length()/2;});
   const testPoint=new THREE.Vector2();
   function hasBuilding(x,z,radius=0){
     testPoint.set(x,z);
@@ -1050,6 +1157,19 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
       trees.push({x:p.x,y:terrainY(p.x,p.z),z:p.z,palm});
     }
   }
+  // Los centros se muestrean dentro de los polígonos tras restar vías y edificios.
+  for(const [east,south] of parkTrees){
+    const x=east*scale,z=south*scale;
+    const {sample,distance}=nearestEnvironmentSample(x,z);
+    const meters=sample.u*3337;
+    const landmark=(meters>135&&meters<330)||(meters>670&&meters<965);
+    const palm=foliageRandom()<(landmark ? .62 : .23);
+    if(distance<halfWidthAt(sample.u)+6.4 || atSea(x,z) ||
+       Math.hypot(x-casinoCenter.x,z-casinoCenter.z)<28 ||
+       stands.some(s=>Math.hypot(x-s.center.x,z-s.center.z)<9) ||
+       garden.some(q=>Math.hypot(x-q.x,z-q.z)<q.radius+2))continue;
+    trees.push({x,y:terrainY(x,z),z,palm,park:true});
+  }
   for(const palm of [true,false]){
     const sites=trees.filter(t=>t.palm===palm);
     if(!sites.length) continue;
@@ -1057,7 +1177,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     const crowns=new THREE.InstancedMesh(palm?foliageGeometry(true):broadLeaves,palm?foliageMaterial(true):leafMaterial,sites.length);
     sites.forEach((p,i)=>{
       const height=.86+foliageRandom()*.5;
-      const width=.83+foliageRandom()*.33;
+      const width=(p.park ? .6 : .83)+foliageRandom()*.33;
       dummy.position.set(p.x,p.y,p.z); dummy.scale.set(width,height,width);
       dummy.rotation.set(0,foliageRandom()*Math.PI*2,0); dummy.updateMatrix();
       trunks.setMatrixAt(i,dummy.matrix);
@@ -1100,125 +1220,9 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   lampHeads.instanceMatrix.needsUpdate = true;
   group.add(lampPosts, lampHeads);
 
-  // PROCEDURAL SCATTERING: vegetación mediterránea y rocas sobre las colinas.
-  // Distribución determinista, instanciada y con exclusión de pista, edificios y puerto.
-  let scatterSeed = 20261228;
-  const scatterRandom = () => {
-    scatterSeed = (scatterSeed * 1664525 + 1013904223) >>> 0;
-    return scatterSeed / 4294967296;
-  };
-  const scatterCapacity = 1250;
-  const scatterShrubs = new THREE.InstancedMesh(
-    new THREE.IcosahedronGeometry(1, 1),
-    new THREE.MeshStandardMaterial({ color: 0x426b3c, roughness: 1 }),
-    scatterCapacity
-  );
-  const scatterRocks = new THREE.InstancedMesh(
-    new THREE.DodecahedronGeometry(1, 0),
-    new THREE.MeshStandardMaterial({ color: 0x77736a, roughness: 1 }),
-    scatterCapacity
-  );
-  const scatterTreeTrunks = new THREE.InstancedMesh(
-    treeBark, bark,
-    scatterCapacity
-  );
-  const scatterTreeCrowns = new THREE.InstancedMesh(
-    broadLeaves, leafMaterial,
-    scatterCapacity
-  );
-  scatterShrubs.name = 'Monaco_Procedural_Scatter_Shrubs';
-  scatterRocks.name = 'Monaco_Procedural_Scatter_Rocks';
-  scatterTreeTrunks.name = 'Monaco_Procedural_Scatter_Tree_Trunks';
-  scatterTreeCrowns.name = 'Monaco_Procedural_Scatter_Tree_Crowns';
-
-  const scatterDummy = new THREE.Object3D();
-  let shrubCount = 0;
-  let rockCount = 0;
-  let treeCount = 0;
-  const scatterAttempts = 5200;
-
-  for (let attempt = 0; attempt < scatterAttempts; attempt++) {
-    const x = terrainCenterX + (scatterRandom() - 0.5) * (terrainWidth - 36);
-    const z = terrainCenterZ + (scatterRandom() - 0.5) * (terrainDepth - 36);
-    const nearest = nearestEnvironmentSample(x, z);
-
-    // Deja libres el circuito, los edificios, las palmeras y los espacios urbanos.
-    if (nearest.distance < 76 || nearest.distance > 315) continue;
-    if(atSea(x,z) || hasBuilding(x,z)) continue;
-    const groundY = terrainY(x,z);
-    const roll = scatterRandom();
-
-    if (roll < 0.49 && shrubCount < scatterCapacity) {
-      const scale = 0.75 + scatterRandom() * 2.1;
-      scatterDummy.position.set(x, groundY + scale * 0.42, z);
-      scatterDummy.rotation.set(
-        (scatterRandom() - 0.5) * 0.35,
-        scatterRandom() * Math.PI * 2,
-        (scatterRandom() - 0.5) * 0.35
-      );
-      scatterDummy.scale.set(
-        scale * (0.8 + scatterRandom() * 0.55),
-        scale * (0.55 + scatterRandom() * 0.5),
-        scale * (0.8 + scatterRandom() * 0.55)
-      );
-      scatterDummy.updateMatrix();
-      scatterShrubs.setMatrixAt(shrubCount, scatterDummy.matrix);
-      scatterShrubs.setColorAt(shrubCount, new THREE.Color().setHSL(
-        0.27 + scatterRandom() * 0.07, 0.28 + scatterRandom() * 0.18, 0.22 + scatterRandom() * 0.12
-      ));
-      shrubCount++;
-    } else if (roll < 0.76 && rockCount < scatterCapacity) {
-      const scale = 0.55 + scatterRandom() * 2.4;
-      scatterDummy.position.set(x, groundY + scale * 0.34, z);
-      scatterDummy.rotation.set(
-        scatterRandom() * 0.45,
-        scatterRandom() * Math.PI * 2,
-        scatterRandom() * 0.45
-      );
-      scatterDummy.scale.set(
-        scale * (0.9 + scatterRandom() * 0.6),
-        scale * (0.45 + scatterRandom() * 0.4),
-        scale * (0.8 + scatterRandom() * 0.6)
-      );
-      scatterDummy.updateMatrix();
-      scatterRocks.setMatrixAt(rockCount, scatterDummy.matrix);
-      scatterRocks.setColorAt(rockCount, new THREE.Color().setHSL(
-        0.10, 0.035 + scatterRandom() * 0.045, 0.37 + scatterRandom() * 0.13
-      ));
-      rockCount++;
-    } else if (treeCount < 190) {
-      const scale = 0.8 + scatterRandom() * 1.25;
-      const yaw = scatterRandom() * Math.PI * 2;
-      scatterDummy.position.set(x, groundY, z);
-      scatterDummy.rotation.set(0, yaw, 0);
-      scatterDummy.scale.set(scale, scale, scale);
-      scatterDummy.updateMatrix();
-      scatterTreeTrunks.setMatrixAt(treeCount, scatterDummy.matrix);
-
-      scatterDummy.position.y = groundY + 2.8 * scale;
-      scatterDummy.scale.set(scale, scale, scale);
-      scatterDummy.updateMatrix();
-      scatterTreeCrowns.setMatrixAt(treeCount, scatterDummy.matrix);
-      scatterTreeCrowns.setColorAt(treeCount, new THREE.Color(.8+scatterRandom()*.2,.75+scatterRandom()*.25,.7+scatterRandom()*.3));
-      treeCount++;
-    }
-  }
-
-  scatterShrubs.count = shrubCount;
-  scatterRocks.count = rockCount;
-  scatterTreeTrunks.count = treeCount;
-  scatterTreeCrowns.count = treeCount;
-  for (const instances of [scatterShrubs, scatterRocks, scatterTreeTrunks, scatterTreeCrowns]) {
-    instances.instanceMatrix.needsUpdate = true;
-    if (instances.instanceColor) instances.instanceColor.needsUpdate = true;
-    instances.castShadow = true;
-    instances.receiveShadow = true;
-  }
-  group.add(scatterShrubs, scatterRocks, scatterTreeTrunks, scatterTreeCrowns);
-
   // Cordillera continua detrás de la ciudad. La misma malla sirve de suelo
   // para la vegetación, incluso en los límites entre sectores.
-  addMountainForest(group,terrainCenterX,terrainCenterZ,terrainWidth*.65,terrainDepth*.62);
+  addMountainForest(group,terrainCenterX,terrainCenterZ,terrainWidth*.57,terrainDepth*.57);
   // Louis II. Los portales son las secciones de los metros 1610 y 1915.
   // El perfil se barre en el plano lateral de la spline, sin cajas salientes.
   const startM=1610, endM=1915, steps=Math.ceil((endM-startM)/2);
@@ -1504,6 +1508,7 @@ function partitionCircuit(root, road, terrain) {
       }
       mesh.name = sector.name + '_' + key;
       mesh.userData.occluder = source.userData.occluder;
+      if(source===terrain) mesh.userData.landscape=true;
       mesh.castShadow = source.castShadow;
       mesh.receiveShadow = source.receiveShadow;
       mesh.renderOrder = source.renderOrder;
