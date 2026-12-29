@@ -1290,6 +1290,15 @@ export function createMonacoTrack(scene) {
   fencePanels.instanceMatrix.needsUpdate = true;
   group.add(fencePosts, fencePanels);
 
+  // Estos indicadores se copian a cada sector en partitionCircuit.
+  for(const mesh of [tunnelWalls,tunnelRoof,tunnelSeaColumns,posts,beams,fencePosts,
+                    gantryBeam,lampPosts,lampHeads,curbs]){
+    mesh.castShadow=mesh.receiveShadow=true;
+  }
+  for(const mesh of [gridMarks,finish,garages,pitStrip]) mesh.receiveShadow=true;
+  gantry.traverse(obj=>{
+    if(obj.material===gantryMaterial) obj.castShadow=obj.receiveShadow=true;
+  });
   for (const box of [tunnelWalls, tunnelRoof]) box.userData.occluder = true;
   const sectors = partitionCircuit(group, road, terrain);
   const updateOcclusion = createOcclusionTest(group,occluderBoxes);
@@ -1761,6 +1770,7 @@ function addGrandstands(root,stands){
     stand.rotation.y=yaw;
     const steps=new THREE.InstancedMesh(cube,steel,12);
     steps.name='Tribune_Monaco';
+    steps.castShadow=steps.receiveShadow=true;
     let n=0;
     function block(x,y,z,w,h,d,color){
       pose.position.set(x,y,z); pose.scale.set(w,h,d); pose.rotation.set(0,0,0); pose.updateMatrix();

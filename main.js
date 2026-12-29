@@ -61,13 +61,28 @@ const sun = new THREE.DirectionalLight(0xffe6c4, 2.78);
 sun.position.set(-35, 55, 25);
 sun.castShadow = true;
 sun.shadow.mapSize.setScalar(mobileDevice ? 1024 : 3072);
-sun.shadow.bias = -0.00012;
-sun.shadow.normalBias = 0.025;
-sun.shadow.radius = 1.0;
-sun.shadow.camera.left = -90;
-sun.shadow.camera.right = 90;
-sun.shadow.camera.top = 90;
-sun.shadow.camera.bottom = -90;
+// La cámara de sombras se desplaza en pasos de un texel en el plano solar.
+// Así las paredes y las vallas no vibran al pasar a alta velocidad.
+const sunAxis=sun.position.clone().normalize();
+const lightRight=new THREE.Vector3().crossVectors(sun.up,sunAxis).normalize();
+const lightUp=new THREE.Vector3().crossVectors(sunAxis,lightRight);
+const shadowSpan=mobileDevice?112:156;
+const shadowTexel=shadowSpan/sun.shadow.mapSize.x;
+Object.assign(sun.shadow.camera,{
+  left:-shadowSpan/2,right:shadowSpan/2,top:shadowSpan/2,bottom:-shadowSpan/2,
+  near:1,far:300
+});
+sun.shadow.camera.updateProjectionMatrix();
+sun.shadow.bias=-.000045;
+sun.shadow.normalBias=mobileDevice ? .035 : .019;
+function followShadows(position){
+  const target=sun.target.position.copy(position);
+  for(const axis of [lightRight,lightUp]){
+    const coordinate=position.dot(axis);
+    target.addScaledVector(axis,Math.round(coordinate/shadowTexel)*shadowTexel-coordinate);
+  }
+  sun.position.copy(target).addScaledVector(sunAxis,155);
+}
 scene.add(sun, sun.target);
 
  
@@ -90,14 +105,17 @@ const pcssShaderHelpers = `
     float receiverDepth = shadowCoord.z;
     vec2 texel = 1.0 / shadowMapSize;
     uv = clamp(uv, texel, vec2(1.0) - texel);
-    float blockerSum = 0.0;
-    float blockerCount = 0.0;
-    const float SEARCH_RADIUS = 5.0;
+    float centerDepth=pcssPackedDepth(shadowMap,uv);
+    float blockerCount=centerDepth < receiverDepth ? 1.0 : 0.0;
+    float blockerSum=centerDepth*blockerCount;
+    const float SEARCH_RADIUS = ${mobileDevice ? '2.5' : '4.5'};
+    const int probes = ${mobileDevice ? 6 : 12};
+    const int taps = ${mobileDevice ? 8 : 16};
 
-    for (int i = 0; i < 12; i++) {
-      vec2 offset = pcssDiskSample(float(i), 12.0) * texel * SEARCH_RADIUS;
+    for (int i = 0; i < probes; i++) {
+      vec2 offset = pcssDiskSample(float(i), float(probes)) * texel * SEARCH_RADIUS;
       float sampleDepth = pcssPackedDepth(shadowMap, uv + offset);
-      if (sampleDepth < receiverDepth - 0.0005) {
+      if (sampleDepth < receiverDepth) {
         blockerSum += sampleDepth;
         blockerCount += 1.0;
       }
@@ -107,16 +125,18 @@ const pcssShaderHelpers = `
 
     float averageBlocker = blockerSum / blockerCount;
     float penumbra = max(receiverDepth - averageBlocker, 0.0) / max(averageBlocker, 0.0001);
-    float filterRadius = clamp(penumbra * 42.0, 1.25, 8.0);
+    float filterRadius = clamp(penumbra * ${mobileDevice ? '12.0' : '25.0'}, .82, ${mobileDevice ? '3.5' : '7.0'});
     float visibility = 0.0;
 
-    for (int j = 0; j < 16; j++) {
-      vec2 offset = pcssDiskSample(float(j), 16.0) * texel * filterRadius;
+    for (int j = 0; j < taps; j++) {
+      vec2 offset = pcssDiskSample(float(j), float(taps)) * texel * filterRadius;
       float sampleDepth = pcssPackedDepth(shadowMap, uv + offset);
-      visibility += step(receiverDepth - 0.0005, sampleDepth);
+      visibility += step(receiverDepth, sampleDepth);
     }
 
-    return visibility / 16.0;
+    vec2 border=min(uv,1.0-uv);
+    float weight=smoothstep(.005,.115,min(border.x,border.y));
+    return mix(1.0,visibility/float(taps),weight);
   }
 `;
 
@@ -611,6 +631,11 @@ function playerCar(team,driver=1) {
     }
     map.needsUpdate=true;
   };
+  cockpit.traverse(part=>{
+    if(part.isMesh && part.material.isMeshStandardMaterial){
+      part.castShadow=part.receiveShadow=true;
+    }
+  });
   return model;
 }
 let car = playerCar('ferrari');
@@ -828,6 +853,54 @@ function formatTime(seconds){
   const ms = Math.floor(seconds*1000);
   return Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')+'.'+String(ms%1000).padStart(3,'0');
 }
+// Oclusión de contacto bajo el fondo plano y los cuatro neumáticos.
+// Se dibuja en un solo lote incluso en las zonas sin luz solar directa.
+function createContactShadows(){
+  const canvas=document.createElement('canvas');
+  canvas.width=128; canvas.height=256;
+  const ctx=canvas.getContext('2d');
+  function patch(x,z,w,d,strength){
+    ctx.save();
+    ctx.translate(64+x*40,128+z*40);
+    ctx.scale(w*40,d*40);
+    const fade=ctx.createRadialGradient(0,0,0,0,0,1);
+    fade.addColorStop(0,'rgba(0,0,0,'+strength+')');
+    fade.addColorStop(.52,'rgba(0,0,0,'+strength*.67+')');
+    fade.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=fade;ctx.fillRect(-1,-1,2,2);
+    ctx.restore();
+  }
+  patch(0,.31,1.13,2.52,.72);
+  patch(0,-1.54,.43,1.24,.47);
+  patch(0,-2.48,1.2,.47,.38);
+  for(const side of [-1,1]){
+    patch(side*.84,-1.92,.34,.54,.9);
+    patch(side*.81,1.63,.39,.56,.92);
+  }
+  const shadows=new THREE.InstancedMesh(
+    new THREE.PlaneGeometry(3.2,6.4).rotateX(-Math.PI/2),
+    new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(canvas),transparent:true,
+      depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),
+    rivalesIA.length+1);
+  shadows.name='Sombras_de_contacto';
+  shadows.frustumCulled=false;
+  shadows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(shadows);
+  return shadows;
+}
+const contacts=createContactShadows();
+function updateContacts(){
+  contacts.setMatrixAt(0,car.userData.groundMatrix);
+  let n=1;
+  for(const {auto} of rivalesIA){
+    if(auto.visible && auto.position.distanceToSquared(car.position)<85**2){
+      contacts.setMatrixAt(n++,auto.userData.groundMatrix);
+    }
+  }
+  contacts.count=n;
+  contacts.instanceMatrix.needsUpdate=true;
+}
+
 function place(auto, meters, lane){
   const t = (meters / lengthM % 1 + 1) % 1;
   const tangent = curve.getTangentAt(t);
@@ -871,6 +944,9 @@ function applyTrackOrientation(auto, t, yaw, bank = 0) {
   const up = new THREE.Vector3().crossVectors(right, forward).normalize();
   const basis = new THREE.Matrix4().makeBasis(right, up, forward.clone().negate());
   auto.quaternion.setFromRotationMatrix(basis);
+  // Mantener la sombra sobre la pendiente, sin copiar el balanceo del chasis.
+  const contact=auto.userData.groundMatrix ??= new THREE.Matrix4();
+  contact.copy(basis).setPosition(auto.position.x,auto.position.y+.014,auto.position.z);
 
   // Balanceo suave al girar, aplicado en el eje longitudinal local.
   auto.quaternion.multiply(
@@ -1104,8 +1180,8 @@ function updateStep(dt, renderFrame) {
   raceInfo.textContent=raceLabel+formatTime(state.time)+
     (isFinite(state.best) ? '\nMEJOR   '+formatTime(state.best) : '');
   drawMap();
-  sun.target.position.copy(car.position);
-  sun.position.copy(car.position).add(new THREE.Vector3(-35,55,25));
+  followShadows(car.position);
+  updateContacts();
 
   // Cámara onboard: situada delante del piloto, dentro del cockpit,
   // siguiendo la orientación y la inclinación real del monoplaza.
