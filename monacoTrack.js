@@ -945,7 +945,13 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   // Despejar la derecha de Beau Rivage junto a Aramco. Delimitar por
   // parcelas completas en coordenadas OSM, sin renumerar el resto de la ciudad.
   const clearRivage=ring=>ring.every((v,i)=>i%2 ? v>=224 && v<=257 : v>=-272 && v<=-159);
+  // Dos parcelas de la Nouvelle Chicane. Conservar la reserva de suelo
+  // para que no cambien las gradas, los árboles ni los espectadores de la calle.
+  const chicaneTowers=ring=>
+    ring.every((v,i)=>i%2 ? v>=261 && v<=269 : v>=-130 && v<=-124) ||
+    ring.every((v,i)=>i%2 ? v>=249 && v<=258 : v>=-177 && v<=-164);
   for (const [id,[height,ring,inside]] of footprints.entries()) {
+    if(chicaneTowers(ring)) continue;
     if(clearRivage(ring)) continue;
     if(ring.every((v,i)=>i%2 ? v>=259 && v<=275 : v>=-410 && v<=-334)) continue;
     const pts = outline(ring);
