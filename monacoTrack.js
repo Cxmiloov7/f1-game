@@ -920,7 +920,17 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   const farMap=new THREE.CanvasTexture(farCanvas);
   farMap.wrapS=farMap.wrapT=THREE.RepeatWrapping;farMap.colorSpace=THREE.SRGBColorSpace;
   const skyline=new THREE.MeshLambertMaterial({map:farMap,vertexColors:true,side:THREE.DoubleSide});
+  // Solo las dos parcelas contiguas en el lado derecho de Beau Rivage.
+  // Usar coordenadas locales OSM para no depender del orden de importación.
+  const mediaSites=Array.from({length:8},(_,i)=>{
+    const f=getFrameAtDistance((268+i*9.55)/3337);
+    const center=f.center.clone().addScaledVector(f.lateral,-(f.width+5));
+    center.y+=1.15;
+    return {center,lateral:f.lateral};
+  });
+  addMediaTents(group,mediaSites);
   for (const [id,[height,ring,inside]] of footprints.entries()) {
+    if(ring.every((v,i)=>i%2 ? v>=259 && v<=275 : v>=-410 && v<=-334)) continue;
     const pts = outline(ring);
     const center = new THREE.Box2().setFromPoints(pts).getCenter(new THREE.Vector2());
     const nearest=nearestEnvironmentSample(center.x,center.y);
@@ -1367,6 +1377,11 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
        stands.some(s=>Math.hypot(x-s.center.x,z-s.center.z)<9) ||
        garden.some(q=>Math.hypot(x-q.x,z-q.z)<q.radius+2))continue;
     trees.push({x,y:terrainY(x,z),z,palm,park:true});
+  }
+  // Reservar también la parte trasera de las carpas fuera de las parcelas.
+  for(let i=trees.length-1;i>=0;i--){
+    const p=trees[i];
+    if(mediaSites.some(({center:c})=>Math.hypot(c.x-p.x,c.z-p.z)<8)) trees.splice(i,1);
   }
   for(const palm of [true,false]){
     const sites=trees.filter(t=>t.palm===palm);
@@ -2291,4 +2306,129 @@ function harbourMaterial(boats,axis,clock){
       `);
   };
   return sea;
+}
+
+// Zona de televisión de Beau Rivage. Cada módulo se nivela por separado
+// porque la calle asciende y la vía del puerto queda varios metros debajo.
+function addMediaTents(group,sites){
+  const blocks=[],equipment=[],round=[],heads=[],labels=[];
+  const roof=[],uv=[];
+  const axis=new THREE.Vector3(0,1,0);
+  const white=0xf9f8f1,steel=0xb9c1c7,dark=0x151b24,red=0xe32a3c;
+  sites.forEach(({center,lateral},i)=>{
+    const yaw=Math.atan2(lateral.x,lateral.z);
+    const origin=new THREE.Matrix4().makeRotationY(yaw).setPosition(center);
+    const frame=origin.clone();
+    const accent=i%3===0?red:0x162339;
+    function piece(list,x,y,z,w,h,d,color,ry=0,rx=0){
+      const mat=new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx,ry,0,'YXZ'));
+      mat.scale(new THREE.Vector3(w,h,d)).setPosition(x,y,z);
+      list.push([mat.premultiply(frame),color]);
+    }
+    function rod(a,b,width,color,list=equipment){
+      const start=new THREE.Vector3(...a),end=new THREE.Vector3(...b);
+      const delta=end.clone().sub(start),length=delta.length();
+      const rotation=new THREE.Quaternion().setFromUnitVectors(axis,delta.normalize());
+      const mat=new THREE.Matrix4().compose(start.lerp(end,.5),rotation,new THREE.Vector3(width,length,width));
+      list.push([mat.premultiply(frame),color]);
+    }
+    // Zócalo enterrado, tarima, cuatro mástiles y faldón perimetral.
+    const depth=center.y+1.4;
+    piece(blocks,0,-depth/2-.12,0,7.72,depth,5.42,0x858788);
+    piece(blocks,0,-.13,0,8,.26,5.64,dark);
+    piece(blocks,0,1.33,-2.58,7.52,2.68,.08,0xd4dbe1);
+    for(const s of [-1,1]){
+      for(const t of [-1,1]){
+        piece(blocks,s*3.74,1.52,t*2.55,.1,3.04,.1,steel);
+        rod([s*3.74,2.08,t*2.55],[s*2.95,2.94,t*2.55],.055,steel,blocks);
+      }
+      piece(blocks,0,2.98,s*2.78,7.98,.54,.08,accent);
+      piece(blocks,s*3.96,2.98,0,.08,.54,5.56,accent);
+      piece(blocks,0,2.72,s*2.78,8,.054,.1,white);
+      piece(blocks,s*3.96,2.72,0,.1,.054,5.62,white);
+      // Lona tensada de cuatro aguas con cumbrera corta.
+      const a=[4*s,3.24,2.82],b=[4*s,3.24,-2.82],r=[1.15*s,4.93,0];
+      const front=[4*s,3.24,2.82*s],c=[-4*s,3.24,2.82*s],q=[-1.15*s,4.93,0];
+      for(const p of [a,b,r,front,c,q,front,q,r]){
+        const v=new THREE.Vector3(...p);
+        roof.push(...v.applyMatrix4(origin).toArray());
+        uv.push(p[0]/3,(p[2]+p[1])/3);
+      }
+    }
+    piece(labels,0,2.98,2.829,3.9,.49,1,white);
+    piece(labels,4.009,2.98,0,3.9,.49,1,white,Math.PI/2);
+    // Monitores de realización, rack y maletas.
+    piece(equipment,-2.48,.86,-.35,2.06,.09,1.04,steel);
+    for(const x of [-3.21,-1.75]){
+      piece(equipment,x,.41,-.35,.12,.82,.86,dark);
+      piece(equipment,x,1.08,-.45,.07,.42,.09,dark);
+      piece(equipment,x,1.42,-.43,1.03,.64,.11,dark);
+      piece(equipment,x,1.42,-.367,.95,.56,.018,i%2?0x376885:0x284b67);
+      piece(equipment,x,1.22,-.35,.95,.045,.018,red);
+    }
+    piece(equipment,2.85,.58,-1.8,1.25,1.16,1.04,dark);
+    for(let k=0;k<4;k++) piece(equipment,2.85,.18+k*.27,-1.27,1.2,.033,.04,steel);
+    // Cámara orientada hacia los coches que suben, con visor y piloto rojo.
+    frame.multiply(new THREE.Matrix4().makeTranslation(.7,0,1.47))
+      .multiply(new THREE.Matrix4().makeRotationY(.88+(i%3)*.18));
+    for(let j=0;j<3;j++){
+      const a=j*Math.PI*2/3;
+      rod([0,1.45,0],[.75*Math.cos(a),0,.75*Math.sin(a)],.085,dark);
+    }
+    piece(equipment,0,1.49,0,.36,.18,.36,steel);
+    piece(equipment,0,1.8,0,.56,.53,.97,white);
+    piece(equipment,0,1.81,.68,.64,.56,.47,dark);
+    piece(round,0,1.81,.94,.45,.1,.45,0x10141a,0,Math.PI/2);
+    piece(round,0,1.81,1,.32,.03,.32,0x245172,0,Math.PI/2);
+    piece(equipment,0,2.19,-.24,.47,.29,.12,dark);
+    piece(equipment,0,2.37,-.24,.19,.075,.09,red);
+    // Operador con auriculares y chaleco de prensa.
+    const skin=[0xb27d5a,0xe2ae85,0x855942][i%3];
+    for(const s of [-1,1]){
+      piece(equipment,.32+s*.15,.45,-.96,.22,.9,.29,dark);
+      rod([.32+s*.25,1.42,-.94],[s*.32,1.62,-.3],.14,dark);
+      piece(heads,.32+s*.19,1.77,-.96,.105,.21,.16,dark);
+    }
+    piece(equipment,.32,1.2,-.96,.53,.72,.37,0x35628a);
+    piece(equipment,.32,1.21,-.96,.54,.105,.38,white);
+    piece(heads,.32,1.77,-.96,.4,.51,.41,skin);
+    piece(heads,.32,1.94,-.97,.46,.24,.48,dark);
+  });
+  const roofGeo=new THREE.BufferGeometry();
+  roofGeo.setAttribute('position',new THREE.Float32BufferAttribute(roof,3));
+  roofGeo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  roofGeo.computeVertexNormals();
+  const canopy=new THREE.Mesh(roofGeo,new THREE.MeshStandardMaterial({...surface('canvas'),color:white,side:THREE.DoubleSide}));
+  canopy.name='Media_Canopies';
+  canopy.castShadow=canopy.receiveShadow=true;
+  group.add(canopy);
+  const canvas=document.createElement('canvas');
+  canvas.width=1024;canvas.height=128;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='#101b2d';ctx.fillRect(0,0,1024,128);
+  ctx.fillStyle='#e72035';ctx.fillRect(0,0,254,128);
+  ctx.fillStyle='white';ctx.font='italic bold 84px Arial';
+  ctx.fillText('LIVE',30,95,190);ctx.fillText('MONACO  TV',310,95,655);
+  const logo=new THREE.CanvasTexture(canvas);
+  logo.colorSpace=THREE.SRGBColorSpace;
+  logo.anisotropy=8;
+  const solid=new THREE.MeshStandardMaterial({roughness:.68});
+  function batch(name,items,geo,range,material=solid){
+    const mesh=new THREE.InstancedMesh(geo,material,items.length);
+    mesh.name='Media_'+name;
+    items.forEach(([matrix,color],i)=>{
+      mesh.setMatrixAt(i,matrix);
+      mesh.setColorAt(i,new THREE.Color(color));
+    });
+    mesh.castShadow=mesh.receiveShadow=material===solid;
+    mesh.userData.maxDistance=range;
+    mesh.computeBoundingBox();
+    group.add(mesh);
+  }
+  const box=new THREE.BoxGeometry();
+  batch('Platforms',blocks,box,400);
+  batch('Broadcast',equipment,box,145);
+  batch('Lenses',round,new THREE.CylinderGeometry(.5,.5,1,16),115);
+  batch('Crew',heads,new THREE.SphereGeometry(.5,10,8),145);
+  batch('Live',labels,new THREE.PlaneGeometry(),190,new THREE.MeshBasicMaterial({map:logo,toneMapped:false}));
 }
