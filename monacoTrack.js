@@ -475,6 +475,47 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   terrain.receiveShadow = true;
   group.add(terrain);
 
+  // Muros de contención. En la horquilla el terreno compartido baja hasta
+  // el ramal inferior. Copiar los bordes exactos evita grietas en el superior.
+  {
+    const edge=roadGeometry.attributes.position;
+    const vertices=[], tex=[], faces=[];
+    for(const side of [0,1]){
+      let along=0;
+      for(let i=0;i<=SAMPLE_COUNT;i++){
+        const k=2*i+side, x=edge.getX(k), y=edge.getY(k), z=edge.getZ(k);
+        if(i) along+=Math.hypot(x-edge.getX(k-2),z-edge.getZ(k-2));
+        // Enterrar la base por debajo de las dos secciones contiguas,
+        // también cuando el talud cambia de pendiente entre muestras.
+        let base=y-.4;
+        for(let j=i-1;j<=i+1;j++){
+          const n=2*((j+SAMPLE_COUNT)%SAMPLE_COUNT)+side;
+          base=Math.min(base,terrainY(edge.getX(n),edge.getZ(n))-road.position.y-.8);
+        }
+        const a=vertices.length/3;
+        vertices.push(x,y,z,x,base,z);
+        tex.push(along/9,y/5,along/9,base/5);
+        if(i) {
+          if(side) faces.push(a-2,a-1,a,a,a-1,a+1);
+          else faces.push(a-2,a,a-1,a,a+1,a-1);
+        }
+      }
+    }
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+    geometry.setAttribute('uv',new THREE.Float32BufferAttribute(tex,2));
+    geometry.setIndex(faces);
+    geometry.computeVertexNormals();
+    const retaining=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({
+      ...pavement,color:0xb8b5ae,side:THREE.DoubleSide
+    }));
+    retaining.name='Monaco_Retaining_Walls';
+    retaining.position.copy(road.position);
+    retaining.castShadow=retaining.receiveShadow=true;
+    retaining.userData.splitBySector=true;
+    group.add(retaining);
+  }
+
   // Mar Mediterráneo y Port Hercule.
   const waterGeometry = new THREE.PlaneGeometry(3900, 3900, 1, 1);
   waterGeometry.rotateX(-Math.PI / 2);
@@ -1450,7 +1491,7 @@ function partitionCircuit(root, road, terrain) {
   for (const source of [...root.children]) {
     const cells = new Map();
     if(source.userData.maxDistance || source.userData.landscape) continue;
-    const indexed = source === road || source === terrain;
+    const indexed = source === road || source === terrain || source.userData.splitBySector;
     if (indexed) {
       const { index, attributes } = source.geometry;
       for (let i = 0; i < index.count; i += 3) {
