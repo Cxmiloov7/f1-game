@@ -238,6 +238,115 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     }
   }
   group.add(boards);
+  // Publicidad agrupada por sector. Una fila del atlas por patrocinador.
+  {
+    const atlas=document.createElement('canvas');
+    atlas.width=1024;
+    atlas.height=2048;
+    const ctx=atlas.getContext('2d');
+    const designs=[
+      ['PIRELLI','#ffda00','#cf122a','900 144px Arial'],
+      ['DHL','#ffcc00','#ce102a','italic 900 166px Arial'],
+      ['aramco','#007e93','#ffffff','bold 154px Arial'],
+      ['QATAR AIRWAYS','#62062f','#ffffff','bold 99px Georgia'],
+      ['Lenovo','#e2231a','#ffffff','bold 148px Arial'],
+      ['MSC CRUISES','#061b42','#ffffff','bold 104px Georgia'],
+      ['TAG HEUER','#102522','#ffffff','bold 116px Arial']
+    ];
+    designs.forEach(([label,bg,ink,font],i)=>{
+      ctx.save();
+      ctx.translate(512,i*256+128);
+      ctx.fillStyle=bg;
+      ctx.fillRect(-512,-128,1024,256);
+      ctx.fillStyle=ink;
+      ctx.font=font;
+      ctx.textAlign='center';
+      ctx.textBaseline='middle';
+      if(i===1){
+        for(const y of [-22,0,22]){
+          ctx.fillRect(-512,y,300,10);
+          ctx.fillRect(212,y,300,10);
+        }
+      }
+      if(i===2 || i===6){
+        ctx.fillStyle=i===2?'#79c747':'#df302c';
+        ctx.transform(1,0,-.4,1,0,0);
+        for(const x of [-468,422]) ctx.fillRect(x,-128,46,256);
+        ctx.transform(1,0,.4,1,0,0);
+        ctx.fillStyle=ink;
+      }
+      ctx.fillText(label,0,6,840);
+      ctx.restore();
+    });
+    const map=new THREE.CanvasTexture(atlas);
+    map.colorSpace=THREE.SRGBColorSpace;
+    map.anisotropy=8;
+    const vertices=[],uv=[],faces=[];
+    // Dos vértices por sección, de izquierda a derecha según el observador.
+    function column(p,h,u,row,join){
+      const k=vertices.length/3;
+      vertices.push(p.x,p.y,p.z,p.x,p.y+h,p.z);
+      uv.push(u,1-(row*256+238)/2048,u,1-(row*256+18)/2048);
+      if(join) faces.push(k-2,k,k-1,k-1,k,k+1);
+    }
+    // Inicio, número de paneles, lado (0 = ambos), diseño.
+    const runs=[
+      [164,8,0,0],[256,12,1,1],[392,10,-1,2],[535,9,1,4],
+      [670,10,0,6],[778,8,-1,3],[880,9,1,5],[1000,12,0,0],
+      [1136,10,-1,4],[1230,7,0,6],[1300,9,1,1],[1410,9,-1,2],
+      [1928,15,0,0],[2070,10,1,5],[2190,12,-1,3],[2310,14,0,2],
+      [2462,11,0,4],[2588,8,1,1],[2710,11,-1,5],[2830,9,0,6],
+      [2950,8,1,0],[3050,12,0,3],[3170,8,-1,1]
+    ];
+    for(const [start,n,side,row] of runs){
+      for(const s of side?[side]:[-1,1]){
+        for(let b=0;b<n;b++){
+          // Seguir la curvatura y el desnivel, incluso en la horquilla.
+          for(let j=0;j<=8;j++){
+            const u=j/8,m=start+8*b+(s>0?u:1-u)*7.96;
+            const f=getFrameAtDistance(m/3337);
+            const inset=start===1230 ? .38 : .24;
+            const p=f.center.clone().addScaledVector(f.lateral,s*(f.width-inset));
+            p.y+=.26;
+            column(p,.96,u,row,j>0);
+          }
+        }
+      }
+    }
+    const bridges=[[128,0],[510,1],[797,6],[1075,3],[2008,0],[2378,2],[2516,4],[2792,5],[3124,3]];
+    const steel=new THREE.InstancedMesh(new THREE.BoxGeometry(),
+      new THREE.MeshStandardMaterial({color:0x343941,metalness:.55,roughness:.48}),bridges.length*3);
+    steel.name='Sponsor_Gantries';
+    steel.castShadow=steel.receiveShadow=true;
+    const part=new THREE.Object3D();
+    bridges.forEach(([m,row],i)=>{
+      const f=getFrameAtDistance(m/3337), span=f.width+.68;
+      part.rotation.y=Math.atan2(f.tangent.x,f.tangent.z);
+      for(const side of [1,-1]){
+        part.position.copy(f.center).addScaledVector(f.lateral,side*(span-.21));
+        part.position.y+=2.35;
+        part.scale.set(.42,6.1,.54);
+        part.updateMatrix();
+        steel.setMatrixAt(3*i+(side<0?1:0),part.matrix);
+        const p=f.center.clone().addScaledVector(f.lateral,side*(span-.05)).addScaledVector(f.tangent,-.37);
+        p.y+=5.45;
+        column(p,1.8,side===1?0:1,row,side<0);
+      }
+      part.position.copy(f.center);
+      part.position.y+=6.35;
+      part.scale.set(2*span,1.9,.7);
+      part.updateMatrix();
+      steel.setMatrixAt(3*i+2,part.matrix);
+    });
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+    geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    geo.setIndex(faces);
+    const signs=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map,toneMapped:false}));
+    signs.name='Sponsor_Panels';
+    signs.userData.splitBySector=true;
+    group.add(steel,signs);
+  }
 
   // Segmentos de límite exportados y consultas espaciales para main.js.
   const collisionSegments = [];
