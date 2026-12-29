@@ -652,9 +652,15 @@ const map = document.querySelector('#map').getContext('2d');
 const path = new Path2D();
 const project = p => [190 + .23*(p.x+110) - .23*(p.z-295), 110 + .23*(p.x+110) + .23*(p.z-295)];
 for(const p of curve.getSpacedPoints(800)) path.lineTo(...project(p));
+const seaMap=new Path2D(), pitMap=new Path2D();
+for(const p of monacoTrack.shore) seaMap.lineTo(...project({x:p.x,z:p.y}));
+seaMap.closePath();
+for(const p of monacoTrack.pit.getSpacedPoints(100)) pitMap.lineTo(...project(p));
 function drawMap(){
   map.clearRect(0,0,400,200);
+  map.fillStyle='#14506a'; map.fill(seaMap);
   map.lineJoin='round';
+  map.strokeStyle='#f3b654'; map.lineWidth=3; map.stroke(pitMap);
   for(const [color,width] of [['#071019',13],['#eee',6]]){
     map.strokeStyle=color; map.lineWidth=width; map.stroke(path);
   }
@@ -798,7 +804,7 @@ function update(dt) {
   // Evita el muestreo grueso de 240 puntos que provocaba saltos verticales
   // y usa la misma referencia geométrica que el sistema de colisiones.
   let nearestTrack = monacoTrack.getNearestTrackPoint(car.position);
-  const limit = monacoTrack.halfWidth - 1.16;
+  const limit = nearestTrack.halfWidth - 1.16;
   if (nearestTrack.distance > limit) {
     const side = Math.sign(nearestTrack.lateralDistance);
     car.position.copy(nearestTrack.point).addScaledVector(nearestTrack.lateral,side*(limit-.15));
