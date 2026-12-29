@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { crearAutoF1 } from './autoF1.js';
 import { createMonacoTrack } from './monacoTrack.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -30,12 +31,27 @@ pmremGenerator.dispose();
 document.body.appendChild(renderer.domElement);
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.48, 0.55, 0.82);
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.22, 0.55, 1.05);
 composer.addPass(bloomPass);
+// Comprimir suavemente las altas luces del render HDR sin oscurecer el asfalto.
+composer.addPass(new ShaderPass({
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: `varying vec2 vUv;
+    void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+  fragmentShader: `uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main(){
+      vec4 color=texture2D(tDiffuse,vUv);
+      vec3 excess=max(color.rgb-.73,vec3(0.));
+      color.rgb=min(color.rgb,vec3(.73))+.27*(1.-exp(-excess/.27));
+      color.rgb=pow(max(color.rgb,vec3(0.)),vec3(.64));
+      gl_FragColor=color;
+    }`
+}));
 
 // ILUMINACIÓN
 scene.add(new THREE.HemisphereLight(0xffedcf, 0x40513b, 2.15));
-const sun = new THREE.DirectionalLight(0xffe0b0, 3.35);
+const sun = new THREE.DirectionalLight(0xffe6c4, 2.78);
 sun.position.set(-35, 55, 25);
 sun.castShadow = true;
 sun.shadow.mapSize.set(3072, 3072);
@@ -114,90 +130,82 @@ THREE.ShaderChunk.shadowmap_pars_fragment = pcssShadowChunk.replace(
   shadowDefine + "\n" + pcssShaderHelpers
 );
 
-// NUBES VOLUMÉTRICAS PROCEDURALES: capas de ruido animadas en un shader.
-// La geometría sigue a la cámara para mantener un cielo amplio sin crear
-// cientos de objetos ni alterar la pista o la física del vehículo.
+// Bóveda de cielo. Se dibuja a profundidad máxima para que solo se sombreen
+// los píxeles libres y las nubes lleguen hasta el horizonte.
 const cloudUniforms = {
-  uTime: { value: 0 },
-  uWind: { value: new THREE.Vector2(0.006, 0.0025) }
+  uTime: {value:0},
+  uSun: {value:sun.position.clone().normalize()}
 };
 const cloudMaterial = new THREE.ShaderMaterial({
-  uniforms: cloudUniforms,
-  transparent: true,
-  depthWrite: false,
-  side: THREE.DoubleSide,
-  vertexShader: `
-    varying vec3 vWorldPosition;
-    void main() {
-      vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-      vWorldPosition = worldPosition.xyz;
-      gl_Position = projectionMatrix * viewMatrix * worldPosition;
+  uniforms:cloudUniforms,
+  side:THREE.BackSide,
+  depthWrite:false,
+  vertexShader:`
+    varying vec3 vRay;
+    void main(){
+      vRay = position;
+      vec4 clip = projectionMatrix * vec4(mat3(viewMatrix) * position,1.);
+      gl_Position = clip.xyww;
     }
   `,
-  fragmentShader: `
+  fragmentShader:`
+    varying vec3 vRay;
     uniform float uTime;
-    uniform vec2 uWind;
-    varying vec3 vWorldPosition;
-    float hashCloud(vec2 p) {
-      p = fract(p * vec2(123.34, 456.21));
-      p += dot(p, p + 45.32);
-      return fract(p.x * p.y);
+    uniform vec3 uSun;
+    float hash(vec2 p){
+      vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
+      q+=dot(q,q.yzx+33.33);
+      return fract((q.x+q.y)*q.z);
     }
-    float noiseCloud(vec2 p) {
-      vec2 i = floor(p);
-      vec2 f = fract(p);
-      f = f * f * (3.0 - 2.0 * f);
-      return mix(
-        mix(hashCloud(i), hashCloud(i + vec2(1.0, 0.0)), f.x),
-        mix(hashCloud(i + vec2(0.0, 1.0)), hashCloud(i + vec2(1.0, 1.0)), f.x),
-        f.y
-      );
+    float noise2D(vec2 p){
+      vec2 i=floor(p), f=fract(p);
+      f=f*f*(3.-2.*f);
+      return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+                 mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
     }
-    float fbmCloud(vec2 p) {
-      float value = 0.0;
-      float amplitude = 0.5;
-      for (int i = 0; i < 4; i++) {
-        value += noiseCloud(p) * amplitude;
-        p = p * 2.03 + vec2(17.1, 9.2);
-        amplitude *= 0.5;
+    float cloud(vec2 p){
+      float n=0., a=.52;
+      for(int i=0;i<5;i++){
+        n+=a*noise2D(p);
+        p=mat2(1.62,1.27,-1.27,1.62)*p+13.47;
+        a*=.49;
       }
-      return value;
+      return n;
     }
-    void main() {
-      vec2 worldXZ = vWorldPosition.xz;
-      vec2 drift = uWind * uTime;
-      float cloudSum = 0.0;
-      float lightSum = 0.0;
-      for (int layer = 0; layer < 5; layer++) {
-        float layerF = float(layer);
-        vec2 p = (worldXZ + drift * (1.0 + layerF * 0.16)) *
-                 (0.0105 + layerF * 0.00055);
-        p += vec2(layerF * 13.7, layerF * 7.9);
-        float broad = fbmCloud(p);
-        float detail = fbmCloud(p * 2.35 + vec2(4.8, 12.4));
-        float shape = broad * 0.76 + detail * 0.24;
-        float density = smoothstep(0.49 + layerF * 0.008, 0.72, shape);
-        float verticalProfile = 1.0 - abs(layerF - 2.0) * 0.13;
-        cloudSum += density * verticalProfile * 0.24;
-        lightSum += density * (0.78 + layerF * 0.035);
+    void main(){
+      vec3 ray=normalize(vRay);
+      float h=max(ray.y,0.);
+      float glow=pow(max(dot(ray,uSun),0.),12.);
+      vec3 sky=mix(vec3(.77,.865,.94),vec3(.19,.52,.82),smoothstep(.0,.77,pow(h,.54)));
+      sky+=vec3(.11,.08,.055)*glow;
+      if(h>.008){
+        vec2 wind=vec2(.007,.002)*uTime;
+        vec2 uv=ray.xz*2.55/(h+.23)+wind+vec2(3.2,6.7);
+        float density=0.;
+        float light=0.;
+        for(int i=0;i<4;i++){
+          float layer=float(i);
+          vec2 p=uv*(1.+layer*.014)+layer*vec2(.027,-.022);
+          float d=smoothstep(.44,.66,cloud(p)-.025*abs(layer-1.5));
+          float weight=(1.-density)*d*.82;
+          light+=weight*(.78+.06*layer+.18*glow);
+          density+=weight;
+        }
+        float edge=cloud(uv+uSun.xz*.24);
+        vec3 shade=mix(vec3(.58,.68,.79),vec3(1.05,1.04,1.01),
+          clamp(light+.9*(.55-edge),0.,1.));
+        sky=mix(sky,shade,density*smoothstep(.01,.14,h));
       }
-      float alpha = clamp(cloudSum, 0.0, 0.78);
-      if (alpha < 0.018) discard;
-      float shade = clamp(lightSum / max(cloudSum * 4.0, 0.001), 0.0, 1.0);
-      vec3 cloudColor = mix(vec3(0.58, 0.66, 0.73), vec3(1.0, 0.985, 0.95), shade);
-      gl_FragColor = vec4(cloudColor, alpha * 0.82);
+      gl_FragColor=vec4(sky,1.);
     }
   `
 });
-const cloudLayer = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1800), cloudMaterial);
-cloudLayer.name = 'Monaco_Volumetric_Clouds';
-cloudLayer.rotation.x = -Math.PI / 2;
-cloudLayer.position.y = 92;
-cloudLayer.frustumCulled = false;
-cloudLayer.renderOrder = 2;
+const cloudLayer = new THREE.Mesh(new THREE.SphereGeometry(1,32,20),cloudMaterial);
+cloudLayer.name='Monaco_Volumetric_Clouds';
+cloudLayer.frustumCulled=false;
+cloudLayer.renderOrder=100;
 scene.add(cloudLayer);
 
-// TEXTURAS PROCEDURALES: ruido determinista para asfalto y césped.
 function crearTexturaRuido({ base, variacion, semillas = 18000, escala = 1 }) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
@@ -951,8 +959,7 @@ function updateStep(dt, renderFrame) {
   // monoplaza y terminara atravesando la carrocería.
   camera.position.copy(cockpitCameraPosition);
   camera.up.copy(cockpitCameraUp);
-  cloudLayer.position.x = camera.position.x;
-  cloudLayer.position.z = camera.position.z;
+
   camera.lookAt(cockpitLookPosition);
 }
 

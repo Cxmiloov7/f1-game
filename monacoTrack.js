@@ -738,53 +738,153 @@ export function createMonacoTrack(scene) {
   }
 
   // Palmeras y farolas instanciadas; todas se validan con centro y huella.
-  const palmCandidates = [];
   const lampCandidates = [];
   for (let u = 0.035; u < 0.99; u += 0.018) {
     if (u > 0.56 && u < 0.87) continue;
     const frame = getFrameAtDistance(u);
     for (const side of [-1, 1]) {
-      const p = frame.center.clone().addScaledVector(frame.lateral, side * 24);
-      if (buildingCandidateIsSafe(p.x, p.z, 3.5, 3.5, 0)) palmCandidates.push({ x: p.x, z: p.z, y: frame.center.y });
       const lamp = frame.center.clone().addScaledVector(frame.lateral, side * 17);
       if (buildingCandidateIsSafe(lamp.x, lamp.z, 1.2, 1.2, 0)) lampCandidates.push({ x: lamp.x, z: lamp.z, y: frame.center.y });
     }
   }
 
-  const palmTrunkGeometry = new THREE.CylinderGeometry(0.24, 0.34, 7.2, 7);
-  const palmTrunks = new THREE.InstancedMesh(
-    palmTrunkGeometry,
-    new THREE.MeshStandardMaterial({ color: 0x806044, roughness: 0.94 }),
-    Math.max(1, palmCandidates.length)
-  );
-  const palmLeafGeometry = new THREE.ConeGeometry(0.48, 4.8, 5);
-  palmLeafGeometry.translate(0, 2.0, 0);
-  const palmLeaves = new THREE.InstancedMesh(
-    palmLeafGeometry,
-    new THREE.MeshStandardMaterial({ color: 0x287347, roughness: 0.88 }),
-    Math.max(1, palmCandidates.length * 6)
-  );
-  const palmDummy = new THREE.Object3D();
-  let leafCursor = 0;
-  for (let i = 0; i < palmCandidates.length; i++) {
-    const p = palmCandidates[i];
-    palmDummy.position.set(p.x, p.y + 3.4, p.z);
-    palmDummy.updateMatrix();
-    palmTrunks.setMatrixAt(i, palmDummy.matrix);
-    for (let j = 0; j < 6; j++) {
-      const angle = j * Math.PI / 3;
-      palmDummy.position.set(p.x + Math.cos(angle), p.y + 7.0, p.z + Math.sin(angle));
-      palmDummy.rotation.set(-0.75, -angle, 0.2);
-      palmDummy.scale.set(1, 0.8, 1);
-      palmDummy.updateMatrix();
-      palmLeaves.setMatrixAt(leafCursor++, palmDummy.matrix);
+  // Texturas locales con recorte alfa. Las ramas y las hojas forman una
+  // sola geometría compartida por especie, con siluetas desde ambos lados.
+  let foliageSeed=51809;
+  const foliageRandom=()=> (foliageSeed=Math.imul(1664525,foliageSeed)+1013904223>>>0)/4294967296;
+  function foliageMaterial(palm) {
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=256;
+    const ctx=canvas.getContext('2d');
+    if(palm){
+      ctx.strokeStyle='#b0ab65'; ctx.lineWidth=4;
+      ctx.beginPath(); ctx.moveTo(128,256); ctx.lineTo(128,4); ctx.stroke();
+      for(let i=0;i<48;i++) for(const side of [-1,1]){
+        const t=i/48, y=253-t*241;
+        const span=(23+94*Math.sin(Math.PI*Math.pow(t,.74)))*(.84+.15*foliageRandom());
+        const end=128+span*side, tip=y-(12+32*Math.sin(t*Math.PI));
+        ctx.fillStyle=['#7eab49','#628c38','#507534','#97ad56'][Math.floor(foliageRandom()*4)];
+        ctx.beginPath(); ctx.moveTo(128,y);
+        ctx.quadraticCurveTo(128+side*span*.55,y-6,end,tip);
+        ctx.quadraticCurveTo(128+side*span*.42,y+2,128,y+6); ctx.fill();
+      }
+    }else{
+      for(let i=0;i<75;i++){
+        const a=foliageRandom()*Math.PI*2,r=Math.sqrt(foliageRandom())*91;
+        const x=128+r*Math.cos(a),y=128+r*Math.sin(a);
+        const hue=80+foliageRandom()*26;
+        for(let j=0;j<75;j++){
+          const angle=foliageRandom()*Math.PI*2, d=foliageRandom()*31;
+          const tone=24+foliageRandom()*15+(128-y)*.11;
+          ctx.fillStyle='hsl('+hue+',42%,'+tone+'%)';
+          ctx.beginPath(); ctx.ellipse(x+d*Math.cos(angle),y+d*Math.sin(angle),5,2.4,angle,0,2*Math.PI); ctx.fill();
+        }
+      }
+    }
+    const map=new THREE.CanvasTexture(canvas);
+    map.colorSpace=THREE.SRGBColorSpace; map.anisotropy=4;
+    return new THREE.MeshStandardMaterial({map,side:THREE.DoubleSide,alphaTest:.32,roughness:.94,envMapIntensity:.35});
+  }
+
+  function foliageGeometry(palm){
+    const pos=[],uv=[],idx=[];
+    const segments=palm?8:3;
+    for(let i=0;i<(palm?21:28);i++){
+      const a=i*2.39996, c=Math.cos(a),s=Math.sin(a);
+      const tier=i%3, origin=pos.length/3;
+      const reach=palm?3.6-tier*.7:1.75-tier*.59;
+      const height=palm?0:1.2+tier*.74;
+      const tilt=foliageRandom()*1.4-.7;
+      for(let j=0;j<=segments;j++){
+        const t=j/segments;
+        const radius=palm?reach*t:reach+tilt*(t-.5)+.35*Math.sin(t*Math.PI);
+        const y=palm?(2.3+1.3*tier)*t-3.9*t*t:height+3.05*(t-.5);
+        for(const side of [-1,1]){
+          const w=side*(palm ? .73 : 1.38);
+          pos.push(c*radius-s*w,y,s*radius+c*w);
+          uv.push((side+1)/2,t);
+        }
+        const k=origin+j*2;
+        if(j<segments) idx.push(k,k+1,k+2,k+1,k+3,k+2);
+      }
+    }
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+    geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    geo.setIndex(idx); geo.computeVertexNormals();
+    return geo;
+  }
+
+  // Tronco estriado de las palmeras y ramas de los árboles de copa ancha.
+  const palmBark=new THREE.LatheGeometry(Array.from({length:50},(_,i)=>
+    new THREE.Vector2(.32-.0023*i+.035*(i%2),-1+i*8.2/49)),8);
+  const bark=new THREE.MeshStandardMaterial({color:0x795438,roughness:1});
+  const branchGeo=new THREE.CylinderGeometry(.085,.245,4.8,8);
+  branchGeo.translate(0,1.4,0);
+  const branchParts=[branchGeo.toNonIndexed()];
+  for(let i=0;i<6;i++){
+    const g=new THREE.CylinderGeometry(.035,.115,2.45,5);
+    g.translate(0,1.225,0); g.rotateZ(.75); g.rotateY(2.4*i); g.translate(0,2.3+.14*i,0);
+    branchParts.push(g.toNonIndexed());
+  }
+  const treeBark=new THREE.BufferGeometry();
+  for(const name of ['position','normal','uv']){
+    treeBark.setAttribute(name,new THREE.Float32BufferAttribute(
+      branchParts.flatMap(g=>Array.from(g.attributes[name].array)),name==='uv'?2:3));
+  }
+  const broadLeaves=foliageGeometry(false), leafMaterial=foliageMaterial(false);
+  // Interpolar sobre los mismos triángulos del relieve, incluso entre dos
+  // calles cercanas a distinta altura.
+  function terrainY(x,z){
+    const u=THREE.MathUtils.clamp(((x-terrainCenterX)/terrainWidth+.5)*terrainSegments,0,terrainSegments-.001);
+    const v=THREE.MathUtils.clamp(((z-terrainCenterZ)/terrainDepth+.5)*terrainSegments,0,terrainSegments-.001);
+    const i=Math.floor(u), j=Math.floor(v), a=u-i, b=v-j;
+    const row=terrainSegments+1, k=j*row+i;
+    const y00=terrainPositions.getY(k), y10=terrainPositions.getY(k+1);
+    const y01=terrainPositions.getY(k+row), y11=terrainPositions.getY(k+row+1);
+    return a+b<=1 ? y00*(1-a-b)+y10*a+y01*b : y11*(a+b-1)+y10*(1-b)+y01*(1-a);
+  }
+  const trees=[];
+  const plots=footprints.map(([,ring])=>new THREE.Box2().setFromPoints(outline(ring)).expandByScalar(1.8));
+  const testPoint=new THREE.Vector2();
+  function hasBuilding(x,z){
+    testPoint.set(x,z);
+    return plots.some(b=>b.containsPoint(testPoint));
+  }
+  // Mantener libres la vía de boxes, la salida, las fachadas y el agua.
+  for(let m=42;m<3030;m+=12+foliageRandom()*7){
+    if((m>1510&&m<1890)||(m>2490&&m<3030)) continue;
+    const frame=getFrameAtDistance(m/3337);
+    for(const side of [-1,1]){
+      if(m<165 && side>0) continue;
+      const p=frame.center.clone().addScaledVector(frame.lateral,side*(frame.width+4.4+foliageRandom()*4));
+      const near=nearestEnvironmentSample(p.x,p.z);
+      if(near.distance<10 || atSea(p.x,p.z) || hasBuilding(p.x,p.z) ||
+         Math.hypot(p.x-casinoCenter.x,p.z-casinoCenter.z)<28) continue;
+      trees.push({x:p.x,y:terrainY(p.x,p.z),z:p.z,palm:foliageRandom()<.45});
     }
   }
-  palmLeaves.count = leafCursor;
-  palmTrunks.instanceMatrix.needsUpdate = true;
-  palmLeaves.instanceMatrix.needsUpdate = true;
-  palmTrunks.castShadow = palmLeaves.castShadow = true;
-  group.add(palmTrunks, palmLeaves);
+  for(const palm of [true,false]){
+    const sites=trees.filter(t=>t.palm===palm);
+    if(!sites.length) continue;
+    const trunks=new THREE.InstancedMesh(palm?palmBark:treeBark,bark,sites.length);
+    const crowns=new THREE.InstancedMesh(palm?foliageGeometry(true):broadLeaves,palm?foliageMaterial(true):leafMaterial,sites.length);
+    sites.forEach((p,i)=>{
+      const height=.86+foliageRandom()*.5;
+      const width=.83+foliageRandom()*.33;
+      dummy.position.set(p.x,p.y,p.z); dummy.scale.set(width,height,width);
+      dummy.rotation.set(0,foliageRandom()*Math.PI*2,0); dummy.updateMatrix();
+      trunks.setMatrixAt(i,dummy.matrix);
+      dummy.position.y+=(palm?7.12:2.8)*height;
+      dummy.scale.set(width,width,width); dummy.updateMatrix();
+      crowns.setMatrixAt(i,dummy.matrix);
+      crowns.setColorAt(i,new THREE.Color(1,.8+foliageRandom()*.2,.68+foliageRandom()*.32));
+    });
+    trunks.name=palm?'Palm_Trunks':'Street_Trunks'; crowns.name=palm?'Palm_Fronds':'Street_Crowns';
+    crowns.castShadow=trunks.castShadow=trunks.receiveShadow=true;
+    group.add(trunks,crowns);
+  }
+  dummy.scale.set(1,1,1);
 
   const lampPosts = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(0.12, 0.16, 5.5, 6),
@@ -830,13 +930,11 @@ export function createMonacoTrack(scene) {
     scatterCapacity
   );
   const scatterTreeTrunks = new THREE.InstancedMesh(
-    new THREE.CylinderGeometry(0.16, 0.25, 3.8, 6),
-    new THREE.MeshStandardMaterial({ color: 0x725239, roughness: 1 }),
+    treeBark, bark,
     scatterCapacity
   );
   const scatterTreeCrowns = new THREE.InstancedMesh(
-    new THREE.ConeGeometry(1.65, 5.8, 7),
-    new THREE.MeshStandardMaterial({ color: 0x315d3b, roughness: 1 }),
+    broadLeaves, leafMaterial,
     scatterCapacity
   );
   scatterShrubs.name = 'Monaco_Procedural_Scatter_Shrubs';
@@ -850,12 +948,6 @@ export function createMonacoTrack(scene) {
   let treeCount = 0;
   const scatterAttempts = 5200;
 
-  function getScatteredGroundHeight(x, z, nearest) {
-    const localTrackY = nearest.sample.center.y - 0.45;
-    const hillBlend = THREE.MathUtils.smoothstep(nearest.distance, 45, 260);
-    return THREE.MathUtils.lerp(localTrackY, 5 + 24 * hillBlend, hillBlend);
-  }
-
   for (let attempt = 0; attempt < scatterAttempts; attempt++) {
     const x = terrainCenterX + (scatterRandom() - 0.5) * (terrainWidth - 36);
     const z = terrainCenterZ + (scatterRandom() - 0.5) * (terrainDepth - 36);
@@ -863,8 +955,8 @@ export function createMonacoTrack(scene) {
 
     // Deja libres el circuito, los edificios, las palmeras y los espacios urbanos.
     if (nearest.distance < 76 || nearest.distance > 315) continue;
-    if(atSea(x,z)) continue;
-    const groundY = getScatteredGroundHeight(x, z, nearest);
+    if(atSea(x,z) || hasBuilding(x,z)) continue;
+    const groundY = terrainY(x,z);
     const roll = scatterRandom();
 
     if (roll < 0.49 && shrubCount < scatterCapacity) {
@@ -908,20 +1000,17 @@ export function createMonacoTrack(scene) {
     } else if (treeCount < 190) {
       const scale = 0.8 + scatterRandom() * 1.25;
       const yaw = scatterRandom() * Math.PI * 2;
-      scatterDummy.position.set(x, groundY + 1.9 * scale, z);
+      scatterDummy.position.set(x, groundY, z);
       scatterDummy.rotation.set(0, yaw, 0);
       scatterDummy.scale.set(scale, scale, scale);
       scatterDummy.updateMatrix();
       scatterTreeTrunks.setMatrixAt(treeCount, scatterDummy.matrix);
 
-      scatterDummy.position.y = groundY + 5.0 * scale;
+      scatterDummy.position.y = groundY + 2.8 * scale;
       scatterDummy.scale.set(scale, scale, scale);
       scatterDummy.updateMatrix();
       scatterTreeCrowns.setMatrixAt(treeCount, scatterDummy.matrix);
-      scatterTreeTrunks.setColorAt(treeCount, new THREE.Color(0x725239));
-      scatterTreeCrowns.setColorAt(treeCount, new THREE.Color().setHSL(
-        0.29 + scatterRandom() * 0.045, 0.32 + scatterRandom() * 0.16, 0.22 + scatterRandom() * 0.1
-      ));
+      scatterTreeCrowns.setColorAt(treeCount, new THREE.Color(.8+scatterRandom()*.2,.75+scatterRandom()*.25,.7+scatterRandom()*.3));
       treeCount++;
     }
   }
@@ -940,7 +1029,7 @@ export function createMonacoTrack(scene) {
 
   // Montañas de fondo: silueta suave alrededor del perímetro del terreno.
   const ridgeMaterial = new THREE.MeshStandardMaterial({ color: 0x718b83, roughness: 1 });
-  const ridgeGeometry = new THREE.ConeGeometry(1, 1, 7);
+  const ridgeGeometry = new THREE.DodecahedronGeometry(0.86, 1);
   const ridges = new THREE.InstancedMesh(ridgeGeometry, ridgeMaterial, 24);
   const ridgeDummy = new THREE.Object3D();
   for (let i = 0; i < 24; i++) {
@@ -951,7 +1040,7 @@ export function createMonacoTrack(scene) {
     const z = terrainCenterZ + Math.sin(angle) * radiusZ;
     const h = 65 + (i % 5) * 13;
     ridgeDummy.position.set(x, h / 2 - 2, z);
-    ridgeDummy.scale.set(105 + (i % 3) * 18, h, 95 + (i % 4) * 12);
+    ridgeDummy.scale.set(105 + (i % 3) * 18, h*.76, 95 + (i % 4) * 12);
     ridgeDummy.rotation.y = angle;
     ridgeDummy.updateMatrix();
     ridges.setMatrixAt(i, ridgeDummy.matrix);
