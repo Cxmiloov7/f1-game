@@ -130,9 +130,9 @@ const escuderias = {
 const maps=crearMapasDetalle(2026);
 const V=THREE.Vector3, pi=Math.PI;
 const paint=new THREE.MeshPhysicalMaterial({vertexColors:true,metalness:.26,roughness:.31,
-  clearcoat:.65,clearcoatRoughness:.18,normalMap:maps.normalMap,normalScale:new THREE.Vector2(.04,.04)});
+  clearcoat:1,clearcoatRoughness:.095,normalMap:maps.normalMap,normalScale:new THREE.Vector2(.04,.04)});
 const matte=paint.clone();
-matte.roughness=.56; matte.clearcoat=.14;
+matte.roughness=.56; matte.clearcoat=.42; matte.clearcoatRoughness=.28;
 const carbon=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.53,metalness:.28,
   normalMap:maps.normalMap,normalScale:new THREE.Vector2(.13,.13)});
 const rubber=new THREE.MeshStandardMaterial({color:0x19191c,roughness:.83,

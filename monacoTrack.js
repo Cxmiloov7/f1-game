@@ -547,7 +547,7 @@ export function createMonacoTrack(scene) {
   architectureCanvas.width = 512;
   architectureCanvas.height = 512;
   const architectureCtx = architectureCanvas.getContext('2d');
-  architectureCtx.fillStyle = '#e8d7b9';
+  architectureCtx.fillStyle = '#f5f1e9';
   architectureCtx.fillRect(0, 0, 512, 512);
   for (let row = 0; row < 6; row++) {
     for (let col = 0; col < 5; col++) {
@@ -570,7 +570,7 @@ export function createMonacoTrack(scene) {
       architectureCtx.fillStyle = '#9a7655';
       architectureCtx.fillRect(x - 5, y + 1, 5, 25);
       architectureCtx.fillRect(x + 55, y + 1, 5, 25);
-      architectureCtx.fillStyle = '#f2e5ce';
+      architectureCtx.fillStyle = '#fffaf1';
       architectureCtx.fillRect(x - 7, y + 52, 69, 5);
       // Barandilla metálica del balcón.
       architectureCtx.fillStyle = '#4c5150';
@@ -591,7 +591,7 @@ export function createMonacoTrack(scene) {
   // sobre la pared para mantener el tamaño de cada ventana entre edificios.
   const blocks = new Map();
   const occluderBoxes = [];
-  const palette = [0xfff5df,0xf6ceab,0xe2ab93,0xffe6c9,0xefe9e0];
+  const palette = [0xfffcf6,0xfae3ce,0xecc4b2,0xffefda,0xf5f5f3];
   const walls = new THREE.MeshStandardMaterial({map:architectureTexture,vertexColors:true,side:THREE.DoubleSide});
   const roofs = new THREE.MeshStandardMaterial({color:0xb49982,side:THREE.DoubleSide});
   for (const [id,[height,ring,inside]] of footprints.entries()) {
