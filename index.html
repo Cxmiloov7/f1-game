@@ -61,7 +61,10 @@
       width: 100%; margin-top: 22px; padding: 14px; border: 0; border-radius: 9px;
       color: white; background: #e32636; font-size: 14px; font-weight: 800; cursor: pointer;
     }
-    #startRace:hover { background: #ff4050; }
+    #loadStatus {grid-column:1/-1;display:block;margin-top:9px;color:#e0e6ee;font-size:13px}
+    #loadStatus:empty {display:none}
+    #startRace:disabled {background:#394657;cursor:wait}
+    #startRace:hover:not(:disabled) { background: #ff4050; }
     #circuitNote { margin-top: 12px !important; font-size: 11px !important; line-height: 1.5; }
     @media (max-width: 600px) {
       #hud { top: 10px; left: 10px; min-width: 150px; padding: 10px; }
@@ -159,6 +162,11 @@
   <script type="importmap">
     {
       "imports": {
+        "./monacoTrack.js": "./monacoTrack.js?v=grid-2",
+        "./autoF1.js": "./autoF1.js?v=grid-2",
+        "./pbr.js": "./pbr.js?v=grid-2",
+        "./monacoGeo.js": "./monacoGeo.js?v=grid-2",
+        "./raceAudio.js": "./raceAudio.js?v=grid-2",
         "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
       }
@@ -197,6 +205,7 @@
       <p id="touchNote">Gira con las flechas y mantén GAS para acelerar. Mantén FRENO para ir en reversa al detenerte. Toca DRS para activarlo. Para ver más pista, gira el celular en horizontal.</p>
       <p id="circuitNote">W / ↑ Acelerar · S / ↓ Frenar y reversa · A y D / ← → Girar<br>Espacio · DRS &nbsp; / &nbsp; R · Reiniciar la carrera &nbsp; / &nbsp; M · Sonido &nbsp; / &nbsp; C · Cambiar cámara<br>En la vista exterior, arrastra el ratón para girar la cámara.</p>
       <button id="startRace" type="button">INICIAR CARRERA</button>
+      <span id="loadStatus" role="status"></span>
     </div>
   </section>
   <div id="touchControls" role="group" aria-label="Controles de conducción">
@@ -227,6 +236,45 @@
   <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"
     style="position:fixed;bottom:2px;left:15px;color:white;background:#081221cc;font:10px Arial;z-index:21">© OpenStreetMap contributors · ODbL</a>
   <noscript>Activa JavaScript para jugar a Monaco Simulator. Necesitas un navegador compatible con WebGL.</noscript>
-  <script type="module" src="./main.js"></script>
+  <script>
+    // Escuchar desde el primer momento, incluso si el motor sigue descargándose.
+    (() => {
+      const button = document.getElementById('startRace');
+      const notice = document.getElementById('loadStatus');
+      const touch = document.getElementById('touchMode');
+      touch.checked = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+      let requested = false;
+      let start;
+      function failed(error) {
+        console.error('No se pudo iniciar la carrera', error);
+        document.getElementById('menu').style.display = 'grid';
+        notice.textContent = /webgl/i.test(error.message)
+          ? 'No se pudo activar WebGL. Comprueba la aceleración gráfica del navegador.'
+          : 'No se pudo cargar el circuito. Comprueba la conexión y vuelve a intentarlo.';
+        button.disabled = false;
+        button.textContent = 'REINTENTAR';
+        button.onclick = () => location.reload();
+      }
+      function launch() {
+        button.disabled = true;
+        notice.textContent = '';
+        button.textContent = 'PREPARANDO LA PARRILLA…';
+        try { start(); } catch (error) { failed(error); }
+      }
+      button.onclick = () => {
+        if (requested) return;
+        requested = true;
+        if (start) return launch();
+        button.disabled = true;
+        button.textContent = 'CARGANDO MÓNACO…';
+        notice.textContent = 'La carrera comenzará en cuanto termine la carga.';
+      };
+      import('./main.js?v=grid-2').then(module => {
+        start = module.startRace;
+        if (requested) launch();
+      }).catch(failed);
+    })();
+  </script>
+
 </body>
 </html>

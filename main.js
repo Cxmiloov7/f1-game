@@ -10,7 +10,6 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const touchMode=document.querySelector('#touchMode');
 const mobileDevice=matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints>0;
-touchMode.checked=mobileDevice;
 const pixelRatio=()=>Math.min(window.devicePixelRatio,mobileDevice ? 1.15 : 2);
 
 // ESCENA
@@ -702,7 +701,7 @@ const menu = document.querySelector('#menu');
 const teamSelect = document.querySelector('#teamSelect');
 const driverSelect = document.querySelector('#driverSelect');
 const circuitSelect = document.querySelector('#circuitSelect');
-document.querySelector('#startRace').addEventListener('click', () => {
+export function startRace() {
   if(touchMode.checked){
     document.body.classList.add('touchRace');
     document.querySelector('#touchTools').append(soundButton);
@@ -729,8 +728,9 @@ document.querySelector('#startRace').addEventListener('click', () => {
 
   const status = document.querySelector('#status');
   status.textContent = 'PILOTO ' + selectedDriver + ' · ' + selectedCircuit.toUpperCase();
+  animate();
   menu.style.display = 'none';
-});
+}
 
 const state = { speed: 0, yaw: 0, steer: 0, turbo: 100 };
 const keys = Object.create(null);
@@ -1205,15 +1205,14 @@ function updateStep(dt, renderFrame) {
 }
 
 function animate() {
-  requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.035);
   cloudUniforms.uTime.value += dt;
   monacoTrack.updateWater(dt);
   update(dt);
   monacoTrack.updateOcclusion(camera, sun);
   composer.render();
+  requestAnimationFrame(animate);
 }
-animate();
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
