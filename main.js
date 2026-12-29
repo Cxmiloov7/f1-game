@@ -903,6 +903,7 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.035);
   cloudUniforms.uTime.value += dt;
   update(dt);
+  monacoTrack.updateOcclusion(camera, sun);
   composer.render();
 }
 animate();

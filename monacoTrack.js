@@ -1107,7 +1107,9 @@ export function createMonacoTrack(scene) {
   fencePanels.instanceMatrix.needsUpdate = true;
   group.add(fencePosts, fencePanels);
 
+  for (const box of [buildings, tunnelWalls, tunnelRoof]) box.userData.occluder = true;
   const sectors = partitionCircuit(group, road, terrain);
+  const updateOcclusion = createOcclusionTest(group);
 
   // Atmósfera de Costa Azul.
   scene.background = new THREE.Color(0x83c5ee);
@@ -1115,6 +1117,7 @@ export function createMonacoTrack(scene) {
 
   return {
     group,
+    updateOcclusion,
     road: sectors.get(road) ?? road,
     curve,
     redLampMaterial,
@@ -1206,6 +1209,7 @@ function partitionCircuit(root, road, terrain) {
         mesh.computeBoundingSphere();
       }
       mesh.name = sector.name + '_' + key;
+      mesh.userData.occluder = source.userData.occluder;
       mesh.castShadow = source.castShadow;
       mesh.receiveShadow = source.receiveShadow;
       mesh.renderOrder = source.renderOrder;
@@ -1217,4 +1221,128 @@ function partitionCircuit(root, road, terrain) {
     sectors.set(source, sector);
   }
   return sectors;
+}
+
+// Volúmenes de oclusión conservadores para cajas opacas estáticas.
+// Las caras y los límites se calculan una vez en coordenadas del mundo.
+function createOcclusionTest(root) {
+  const targets = [], blockers = [], active = [];
+  const world = new THREE.Matrix4();
+  root.updateWorldMatrix(true, true);
+
+  function addBlocker(local, bounds) {
+    const faces = [];
+    for (const axis of ['x', 'y', 'z']) {
+      for (const sign of [-1, 1]) {
+        const normal = new THREE.Vector3();
+        normal[axis] = sign;
+        const offset = sign > 0 ? -local.max[axis] : local.min[axis];
+        faces.push(new THREE.Plane(normal, offset).applyMatrix4(world));
+      }
+    }
+    blockers.push({
+      faces, bounds, distances: new Float64Array(6),
+      planes: Array.from({length: 9}, () => new THREE.Plane()),
+      count: 0, distance: 0
+    });
+  }
+
+  root.traverse(mesh => {
+    // Mantener la superficie de conducción continua incluso en las crestas.
+    if (!mesh.isMesh || !mesh.visible || mesh.name.startsWith("Monaco_GeoJSON_Asphalt")) return;
+    const geometry = mesh.geometry;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    const local = geometry.boundingBox;
+    const bounds = new THREE.Box3();
+    const parts = [];
+    if (mesh.isInstancedMesh) {
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, world);
+        world.premultiply(mesh.matrixWorld);
+        const part = local.clone().applyMatrix4(world);
+        bounds.union(part);
+        parts.push(part);
+        if (mesh.userData.occluder) addBlocker(local, part);
+      }
+    } else {
+      bounds.copy(local).applyMatrix4(mesh.matrixWorld);
+    }
+    if (!bounds.isEmpty()) targets.push({mesh, bounds, parts});
+  });
+
+  const eye = new THREE.Vector3();
+  const view = new THREE.Frustum();
+  const projection = new THREE.Matrix4();
+
+  function buildVolume(block) {
+    const {faces, distances, planes} = block;
+    block.count = 0;
+    for (let i = 0; i < 6; i++) distances[i] = faces[i].distanceToPoint(eye);
+    for (let i = 0; i < 6; i++) {
+      if (distances[i] <= 0) continue;
+      // El objeto debe quedar detrás de todas las caras que miran al piloto.
+      planes[block.count++].copy(faces[i]);
+      for (let j = 0; j < 6; j++) {
+        if (distances[j] > 0 || (i >> 1) === (j >> 1)) continue;
+        // Plano que pasa por el ojo y la arista entre estas dos caras.
+        const p = planes[block.count++];
+        p.normal.copy(faces[j].normal).multiplyScalar(distances[i])
+          .addScaledVector(faces[i].normal, -distances[j]).normalize();
+        p.constant = -p.normal.dot(eye);
+      }
+    }
+  }
+
+  function covered(box) {
+    const {min, max} = box;
+    nextBlock: for (const block of active) {
+      for (let i = 0; i < block.count; i++) {
+        const {normal:n, constant} = block.planes[i];
+        // Vértice más exterior. Un margen de 50 cm protege las siluetas.
+        if (n.x * (n.x > 0 ? max.x : min.x) +
+            n.y * (n.y > 0 ? max.y : min.y) +
+            n.z * (n.z > 0 ? max.z : min.z) + constant >= -0.5) continue nextBlock;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function hiddenPart(part) {
+    return !view.intersectsBox(part) || covered(part);
+  }
+  const byDistance = (a,b) => a.distance - b.distance;
+  return function updateOcclusion(camera, sun) {
+    camera.updateWorldMatrix(true, false);
+    eye.setFromMatrixPosition(camera.matrixWorld);
+    view.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    // Preservar también los objetos que proyectan sombras fuera de la vista.
+    if (sun?.castShadow) {
+      sun.updateWorldMatrix(true, false);
+      sun.target.updateWorldMatrix(true, false);
+      sun.shadow.updateMatrices(sun);
+    }
+    active.length = 0;
+    for (const block of blockers) {
+      const box = block.bounds;
+      if (!view.intersectsBox(box)) continue;
+      // No usar una caja cortada por el plano cercano de la cámara.
+      const near = view.planes[5];
+      const n = near.normal;
+      if (n.x * (n.x > 0 ? box.min.x : box.max.x) +
+          n.y * (n.y > 0 ? box.min.y : box.max.y) +
+          n.z * (n.z > 0 ? box.min.z : box.max.z) + near.constant < 0.05) continue;
+      block.distance = box.distanceToPoint(eye);
+      active.push(block);
+    }
+    active.sort(byDistance);
+    active.length = Math.min(32, active.length);
+    for (const block of active) buildVolume(block);
+    for (const {mesh, bounds, parts} of targets) {
+      mesh.visible = true;
+      if (!view.intersectsBox(bounds) || !active.length) continue;
+      if (mesh.castShadow && sun?.castShadow && sun.shadow.getFrustum().intersectsBox(bounds)) continue;
+      if (covered(bounds) || (parts.length && parts.every(hiddenPart))) mesh.visible = false;
+    }
+  };
 }
