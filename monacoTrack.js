@@ -540,44 +540,7 @@ export function createMonacoTrack(scene) {
   garages.name='Monaco_Pit_Garages';
   garages.count=garageCount; garages.castShadow=true;
   group.add(garages);
-  const yachtCount = berths.length;
-  const yachtHull = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(25, 2.2, 6.2),
-    new THREE.MeshStandardMaterial({ color: 0xf4f5f2, roughness: 0.34, metalness: 0.12 }),
-    yachtCount
-  );
-  const yachtDeck = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(17, 1.1, 5.5),
-    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 }),
-    yachtCount
-  );
-  const yachtCabin = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(7.5, 2.3, 4.2),
-    new THREE.MeshStandardMaterial({ color: 0xdce8ed, roughness: 0.3, metalness: 0.1 }),
-    yachtCount
-  );
-  const yachtDummy = new THREE.Object3D();
-  for (let i = 0; i < yachtCount; i++) {
-    const [x,z,yaw]=berths[i];
-    yachtDummy.position.set(x*scale,portWaterHeight+1.35,z*scale);
-    yachtDummy.rotation.set(0, yaw, 0);
-    yachtDummy.scale.set(1, 1, 1);
-    yachtDummy.updateMatrix();
-    yachtHull.setMatrixAt(i, yachtDummy.matrix);
-    yachtDummy.position.y += 1.55;
-    yachtDummy.scale.set(0.88, 1, 0.9);
-    yachtDummy.updateMatrix();
-    yachtDeck.setMatrixAt(i, yachtDummy.matrix);
-    yachtDummy.position.y += 1.45;
-    yachtDummy.scale.set(1, 1, 1);
-    yachtDummy.updateMatrix();
-    yachtCabin.setMatrixAt(i, yachtDummy.matrix);
-  }
-  yachtHull.instanceMatrix.needsUpdate = true;
-  yachtDeck.instanceMatrix.needsUpdate = true;
-  yachtCabin.instanceMatrix.needsUpdate = true;
-  yachtHull.castShadow = yachtDeck.castShadow = yachtCabin.castShadow = true;
-  group.add(yachtHull, yachtDeck, yachtCabin);
+  addYachts(group, berths, scale, portWaterHeight);
 
   // Fachada procedural mediterránea con ventanas y balcones.
   const architectureCanvas = document.createElement('canvas');
@@ -1422,4 +1385,160 @@ function createOcclusionTest(root,occluderBoxes) {
       if (covered(bounds) || (parts.length && parts.every(hiddenPart))) mesh.visible = false;
     }
   };
+}
+
+// Modelo en metros, proa hacia +X y flotación en Y=0. Se agrupan las piezas
+// por acabado para que las 44 embarcaciones compartan la misma geometría.
+function addYachts(group, berths, mapScale, waterY) {
+  const hull=[], deck=[], glass=[], fittings=[];
+  const white=0xf5f4ee, silver=0xb5c3c9, teak=0xba8859, navy=0x162737;
+  const up=new THREE.Vector3(0,1,0);
+  function part(list,geometry,color,x=0,y=0,z=0) {
+    geometry.translate(x,y,z);
+    list.push([geometry.index ? geometry.toNonIndexed() : geometry,new THREE.Color(color)]);
+  }
+  function box(list,color,x,y,z,w,h,d) {
+    part(list,new THREE.BoxGeometry(w,h,d),color,x,y,z);
+  }
+  function rod(list,color,a,b,r) {
+    const start=new THREE.Vector3(...a), end=new THREE.Vector3(...b);
+    const axis=end.clone().sub(start);
+    const g=new THREE.CylinderGeometry(r,r,axis.length(),r<.05?3:6,1,true);
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up,axis.normalize()));
+    const mid=start.lerp(end,.5);
+    part(list,g,color,mid.x,mid.y,mid.z);
+  }
+  // Cada sección es un contorno cerrado, con semimanga variable y arrufo.
+  function outline(stations) {
+    return [-1,1].flatMap(side=>(side<0?stations:[...stations].reverse())
+      .map(([x,y,w])=>[x,y,side*w]));
+  }
+  function loft(list,color,lower,upper,cap=false) {
+    const data=[];
+    for(let i=0;i<lower.length;i++){
+      const j=(i+1)%lower.length;
+      data.push(...lower[i],...upper[i],...upper[j],...lower[i],...upper[j],...lower[j]);
+      if(cap && i>0 && j!==0) data.push(...upper[0],...upper[j],...upper[i]);
+    }
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.Float32BufferAttribute(data,3));
+    g.computeVertexNormals();
+    part(list,g,color);
+  }
+  const rim=outline([[-10.9,2,2.4],[-10.35,2,2.97],[-7,2,3.13],[1,2,3.18],
+    [5,2.16,2.98],[8,2.42,2.42],[10.6,2.73,1.36],[12.45,2.95,.035]]);
+  const keel=rim.map(([x,y,z])=>[x*.91,-.65,z*.78]);
+  const section=t=>rim.map((p,i)=>p.map((v,j)=>THREE.MathUtils.lerp(keel[i][j],v,t)));
+  loft(hull,0x283542,keel,section(.33));
+  loft(hull,white,section(.33),section(.41));
+  loft(hull,white,section(.445),rim,true);
+  loft(deck,silver,section(.41),section(.445));
+  const edge=rim.map(([x,y,z])=>[x,y+.14,z]);
+  loft(deck,white,rim,edge,true);
+  const floor=edge.map(([x,y,z])=>[x*.977,y+.025,z*.937]);
+  loft(deck,teak,edge,floor,true);
+  for(let i=-9;i<=9;i++) box(fittings,0x896342,-9.14,2.17,i*.27,3.06,.012,.016);
+  // Plataforma de baño, escalones de popa y salón exterior.
+  box(deck,white,-11.58,.58,0,1.78,.34,5.02);
+  box(deck,teak,-11.59,.78,0,1.72,.07,4.86);
+  for(let i=0;i<5;i++) box(fittings,teak,-11.92+i*.25,.93+i*.28,0,.36,.25,2.05);
+  box(deck,white,-9.95,2.41,0,.85,.5,3.9);
+  box(fittings,0xe1ceb1,-9.98,2.73,0,.85,.18,3.88);
+  box(fittings,teak,-8.65,2.77,0,.83,.1,2.24);
+  rod(fittings,silver,[-8.65,2.15,0],[-8.65,2.77,0],.09);
+
+  function cabin(a,b,width,y,h) {
+    const ring=(offset,w,back,front)=>outline([
+      [a+back,y+offset,width*w*.78],[a+.52+back,y+offset,width*w],
+      [b-1.4-front,y+offset,width*w],[b-.35-front,y+offset,width*w*.78],
+      [b-front,y+offset,width*w*.42]]);
+    const sill=ring(.27*h,1,0,.32);
+    const top=ring(h,.91,.24,1.52);
+    loft(deck,white,ring(0,1,0,0),sill);
+    loft(glass,0x17344b,sill,top,true);
+    const roof=ring(h,1.06,-1.15,1.03);
+    loft(deck,white,roof,ring(h+.21,1.04,-1.05,1.07),true);
+    for(const side of [-1,1]) {
+      for(const x of [a+.6,a+3,b-3.1]){
+        rod(fittings,silver,[x,y+.27*h,side*width],[x-.32,y+h,side*width*.92],.048);
+      }
+      rod(deck,white,[b-.96,y+.1,side*width*.92],[b-2.68,y+h,side*width*.95],.13);
+    }
+  }
+  cabin(-7.45,6.65,2.53,2.16,2.2);
+  cabin(-5.45,4.15,2.16,4.57,1.89);
+  // Lucernario del puente y colchonetas en la terraza superior.
+  box(deck,silver,.64,6.704,0,2.96,.075,2.98);
+  for(const side of [-1,1]){
+    box(glass,0x244a61,.64,6.755,side*.727,2.83,.046,1.38);
+    box(fittings,0xe1ceb1,-5.59,6.79,side*.81,1.29,.24,1.54);
+    box(fittings,0x526d81,-6.01,6.98,side*.81,.36,.16,1.52);
+    // Ventanales del casco y defensas colgantes.
+    for(const x of [-7.55,-4.75,-1.95,.85,3.65]){
+      box(glass,0x10273c,x,1.31,side*(Math.abs(x)>7?2.94:3.005),2.27,.46,.17);
+    }
+    for(const x of [5.35,6.27,7.19]){
+      const z=side*(2.76-(x-5.35)*.175);
+      rod(fittings,silver,[x,1.52,z-side*.14],[x,1.52,z+side*.105],.188);
+      part(glass,new THREE.SphereGeometry(.143,8,4),navy,x,1.52,z+side*.092);
+    }
+    for(const x of [-6.6,1.5]){
+      rod(fittings,silver,[x,2.87,side*3.07],[x,1.78,side*3.3],.021);
+      part(fittings,new THREE.CapsuleGeometry(.17,.76,2,6),navy,x,1.32,side*3.31);
+    }
+    for(let i=0;i<3;i++){
+      box(fittings,0xf2dfbf,7.25,2.63,side*(.28+i*.55),2.18,.25,.52);
+      box(fittings,0x647c8e,6.45,2.82,side*(.28+i*.55),.52,.15,.5);
+    }
+    // Pasamanos de acero siguiendo las curvas del casco.
+    let prev;
+    for(const [x,y,z] of edge.filter(p=>p[2]*side>0)) {
+      const base=[x,y,z*.98], tip=[x,y+.76,z*.98];
+      rod(fittings,silver,base,tip,.027);
+      if(prev) rod(fittings,silver,prev,tip,.034);
+      prev=tip;
+    }
+    rod(deck,white,[-3.2,6.62,side*1.29],[-4.2,7.88,side*.75],.16);
+    part(deck,new THREE.SphereGeometry(.35,8,5),white,-4.15,8.23,side*.75);
+    box(fittings,side>0?0x13bd83:0xe83535,-.3,6.61,side*2.29,.27,.11,.11);
+  }
+  box(deck,white,-4.16,7.88,0,.65,.19,2.55);
+  rod(deck,silver,[-4.1,7.8,0],[-4.1,9.46,0],.055);
+  box(deck,navy,-4.1,8.78,0,1.85,.14,.2);
+  rod(fittings,silver,[-10.6,2.13,-1.62],[-11.35,4.08,-1.62],.035);
+  for(const [i,color] of [0xe42035,white].entries()){
+    box(fittings,color,-11.75+i*.09,3.92-i*.29,-1.62,1.04,.29,.035);
+  }
+
+  const paints=[0xffffff,0x203c55,0xe9e4d8,0x688290,0xf9fafb,0x323941];
+  const dummy=new THREE.Object3D();
+  for(const [name,pieces,metalness,roughness] of [
+    ['Hull',hull,.25,.28],['Deck',deck,.13,.34],['Glass',glass,.58,.13],['Details',fittings,.27,.39]
+  ]) {
+    const positions=[],normals=[],colors=[];
+    for(const [g,color] of pieces) {
+      positions.push(...g.attributes.position.array);
+      normals.push(...g.attributes.normal.array);
+      for(let i=0;i<g.attributes.position.count;i++) colors.push(color.r,color.g,color.b);
+    }
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+    geometry.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
+    geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    const mat=new THREE.MeshStandardMaterial({vertexColors:true,metalness,roughness});
+    const batch=new THREE.InstancedMesh(geometry,mat,berths.length);
+    batch.name='Port_Hercule_Yacht_'+name;
+    batch.castShadow=pieces===hull || pieces===deck;
+    batch.receiveShadow=pieces!==glass;
+    berths.forEach(([x,z,yaw],i)=>{
+      const size=.83+((i*7)%11)*.017;
+      dummy.position.set(x*mapScale,waterY,z*mapScale);
+      dummy.rotation.set(0,yaw+(i%5===2?Math.PI:0),0);
+      dummy.scale.set(size,.91+(i%4)*.043,size);
+      dummy.updateMatrix();
+      batch.setMatrixAt(i,dummy.matrix);
+      if(pieces===hull) batch.setColorAt(i,new THREE.Color(paints[i%paints.length]));
+    });
+    group.add(batch);
+  }
 }
