@@ -4,7 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#10151d">
-  <title>Monaco Simulator</title>
+  <title>Monaco Simulator | Juego de carreras F1 en 3D</title>
+  <meta name="description" content="Juega a Monaco Simulator, un videojuego de carreras 3D inspirado en la Fórmula 1. Compite en Mónaco con 20 monoplazas, 10 escuderías y cámara cockpit.">
+  <meta name="robots" content="index, follow">
+  <meta property="og:title" content="Monaco Simulator | Carreras 3D">
+  <meta property="og:description" content="Juega a Monaco Simulator, un videojuego de carreras 3D inspirado en la Fórmula 1. Compite en Mónaco con 20 monoplazas, 10 escuderías y cámara cockpit.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://cxmiloov7.github.io/f1-game/">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
 
   <link rel="canonical" href="https://cxmiloov7.github.io/f1-game/">
 
@@ -87,7 +94,8 @@
 <body>
   <section id="menu">
     <div id="menuPanel">
-      <h1>MÓNACO  /  GRAND PRIX</h1>
+      <h1>Monaco Simulator</h1>
+      <p>Juego de carreras 3D inspirado en la Fórmula 1. Proyecto independiente, no oficial.</p>
       <p>3,337 km · 3 vueltas · 20 pilotos · Vista de cockpit</p>
       <label for="teamSelect">ESCUDERÍA</label>
       <select id="teamSelect">
@@ -127,6 +135,7 @@
   <canvas id="map" width="400" height="200" aria-label="Mapa del circuito"></canvas>
   <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"
     style="position:fixed;bottom:2px;left:15px;color:white;background:#081221cc;font:10px Arial;z-index:21">© OpenStreetMap contributors · ODbL</a>
+  <noscript>Activa JavaScript para jugar a Monaco Simulator. Necesitas un navegador compatible con WebGL.</noscript>
   <script type="module" src="./main.js"></script>
 </body>
 </html>
