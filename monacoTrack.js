@@ -1438,10 +1438,18 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     const p=trees[i];
     if(inPortStand(p.x,p.z,4.3)||mediaSites.some(({center:c})=>Math.hypot(c.x-p.x,c.z-p.z)<8)) trees.splice(i,1);
   }
+  const groveStart=trees.length;
   // Filas alternadas de árboles maduros en los claros entre calles.
   // Semilla independiente para conservar la vegetación del resto de la vuelta.
   let groveSeed=589;
   const groveRandom=()=>((groveSeed=Math.imul(groveSeed,1664525)+1013904223>>>0)/4294967296);
+  function blockedGroveSite(p,radius){
+    const {x,z}=p;
+    return !freeSite(p,radius)||garageBounds.distanceToPoint(p)<radius||
+          pitSamples.some(q=>Math.hypot(x-q.x,z-q.z)<radius+4)||
+          stands.some(s=>Math.hypot(x-s.center.x,z-s.center.z)<5.4+radius)||
+          lampCandidates.some(q=>Math.hypot(x-q.x,z-q.z)<radius+.8);
+  }
   function grove(start,end,side,depths,shape='wide',fill=false){
     const spacing=fill?3.4:5.6;
     for(const [row,depth] of depths.entries()){
@@ -1451,10 +1459,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
         const {x,z}=p;
         const width=shape==='tall'?1.28:shape==='compact'?1.3+groveRandom()*.25:1.75+groveRandom()*.45;
         const radius=width*2.65;
-        if(!freeSite(p,radius)||garageBounds.distanceToPoint(p)<radius||
-          pitSamples.some(q=>Math.hypot(x-q.x,z-q.z)<radius+4)||
-          stands.some(s=>Math.hypot(x-s.center.x,z-s.center.z)<5.4+radius)||
-          lampCandidates.some(q=>Math.hypot(x-q.x,z-q.z)<radius+.8)||
+        if(blockedGroveSite(p,radius)||
           trees.some(q=>Math.hypot(x-q.x,z-q.z)<(q.width?spacing:4.5))) continue;
         trees.push({x,z,y:terrainY(x,z),palm:false,width,height:shape==='tall'?2.15:depth>=15&&row%2===1 ? .68+groveRandom()*.28:1.35+groveRandom()*.55});
       }
@@ -1469,6 +1474,29 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   grove(2795,2912,-1,[5.6,9,13,19,23,26,29,32],'compact',true);
   grove(2945,3025,1,[7,10.5,14,17.5,21,24.5,28,31.5,35,38.5],'wide',true);
   grove(2945,3025,1,[5.6,9,13,17,22],'compact',true);
+  // Añadir una segunda generación alrededor de las copas existentes.
+  // Alternar el lado de plantación y reducir el porte en los claros estrechos.
+  const anchors=trees.slice(groveStart);
+  const target=trees.length+179;
+  for(let pass=0;pass<6 && trees.length<target;pass++){
+    const gap=pass<2?2.55:2.05;
+    for(const anchor of anchors){
+      if(trees.length===target)break;
+      const phase=groveRandom()*Math.PI*2;
+      const width=(pass<2 ? .85 : .68)+groveRandom()*(pass<2?1.15:.56);
+      for(let attempt=0;attempt<8;attempt++){
+        const angle=phase+attempt*2.39996;
+        const d=gap+.1+groveRandom()*1.4;
+        const x=anchor.x+d*Math.cos(angle),z=anchor.z+d*Math.sin(angle);
+        if(trees.some(q=>(x-q.x)**2+(z-q.z)**2<(q.width?gap:4.5)**2))continue;
+        const y=terrainY(x,z);
+        if(blockedGroveSite(new THREE.Vector3(x,y,z),width*2.65))continue;
+        const height=width*(.76+groveRandom()*.58);
+        trees.push({x,y,z,palm:false,width,height});
+        break;
+      }
+    }
+  }
   // Grupos de aficionados a pie tras la valla, dejando huecos de paso.
   const pavementFans=[];
   let crowdSeed=1289;
