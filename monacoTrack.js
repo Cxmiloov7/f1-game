@@ -1438,6 +1438,31 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     const p=trees[i];
     if(inPortStand(p.x,p.z,4.3)||mediaSites.some(({center:c})=>Math.hypot(c.x-p.x,c.z-p.z)<8)) trees.splice(i,1);
   }
+  // Filas alternadas de árboles maduros en los claros entre calles.
+  // Semilla independiente para conservar la vegetación del resto de la vuelta.
+  let groveSeed=589;
+  const groveRandom=()=>((groveSeed=Math.imul(groveSeed,1664525)+1013904223>>>0)/4294967296);
+  function grove(start,end,side,depths,shape='wide'){
+    for(const [row,depth] of depths.entries()){
+      for(let m=start+row%2*3.4;m<=end;m+=6.5+groveRandom()*1.6){
+        const f=getFrameAtDistance(m/3337);
+        const p=f.center.clone().addScaledVector(f.lateral,side*(f.width+depth+groveRandom()*1.3));
+        const {x,z}=p;
+        const width=shape==='tall'?1.28:shape==='compact'?1.3+groveRandom()*.25:1.75+groveRandom()*.45;
+        const radius=width*2.65;
+        if(!freeSite(p,radius)||garageBounds.distanceToPoint(p)<radius||
+          pitSamples.some(q=>Math.hypot(x-q.x,z-q.z)<radius+4)||
+          stands.some(s=>Math.hypot(x-s.center.x,z-s.center.z)<5.4+radius)||
+          lampCandidates.some(q=>Math.hypot(x-q.x,z-q.z)<radius+.8)||
+          trees.some(q=>Math.hypot(x-q.x,z-q.z)<(q.width?5.6:4.5))) continue;
+        trees.push({x,z,y:terrainY(x,z),palm:false,width,height:shape==='tall'?2.15:depth>=15&&row%2===1 ? .68+groveRandom()*.28:1.35+groveRandom()*.55});
+      }
+    }
+  }
+  grove(2795,2912,-1,[7.8,11,25,32]);
+  grove(2945,3025,1,[8,15,22,30,38]);
+  grove(2868,2915,-1,[6,12,17,21],'compact');
+  grove(2875,2886,-1,[5.6,6.7,7.8,9],'tall');
   // Grupos de aficionados a pie tras la valla, dejando huecos de paso.
   const pavementFans=[];
   let crowdSeed=1289;
@@ -1553,8 +1578,8 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     const trunks=new THREE.InstancedMesh(palm?palmBark:treeBark,bark,sites.length);
     const crowns=new THREE.InstancedMesh(palm?foliageGeometry(true):broadLeaves,palm?foliageMaterial(true):leafMaterial,sites.length);
     sites.forEach((p,i)=>{
-      const height=.86+foliageRandom()*.5;
-      const width=(p.park ? .6 : .83)+foliageRandom()*.33;
+      const height=p.height??(.86+foliageRandom()*.5);
+      const width=p.width??((p.park ? .6 : .83)+foliageRandom()*.33);
       dummy.position.set(p.x,p.y,p.z); dummy.scale.set(width,height,width);
       dummy.rotation.set(0,foliageRandom()*Math.PI*2,0); dummy.updateMatrix();
       trunks.setMatrixAt(i,dummy.matrix);
