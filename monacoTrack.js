@@ -702,7 +702,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     }
   }
   for(const [key,b] of blocks){
-    if(b.glass.v.length){
+    if(b.glass?.v.length){
       const panes=new THREE.BufferGeometry();
       panes.setAttribute('position',new THREE.Float32BufferAttribute(b.glass.v,3));
       panes.setAttribute('color',new THREE.Float32BufferAttribute(b.glass.colors,3));
@@ -714,7 +714,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
       group.add(windows);
     }
     for(const isRoof of [false,true]){
-      if(isRoof && !b.roof.length) continue;
+      if(!(isRoof?b.roof:b.v).length) continue;
       const geo=new THREE.BufferGeometry();
       geo.setAttribute('position',new THREE.Float32BufferAttribute(isRoof?b.roof:b.v,3));
       if(!isRoof){
@@ -730,8 +730,9 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   }
 
   for(const [key,data] of districts){
-    const fine=key.endsWith('_fine');
-    const mesh=new THREE.InstancedMesh(balconyCube,finishes[key.split('_').pop()],data.length/9);
+    const finish=key.slice(key.lastIndexOf('_')+1);
+    const fine=finish==='fine';
+    const mesh=new THREE.InstancedMesh(balconyCube,finishes[finish],data.length/9);
     const piece=new THREE.Object3D(),color=new THREE.Color();
     for(let i=0;i<data.length;i+=9){
       piece.position.fromArray(data,i);
@@ -749,23 +750,28 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     group.add(mesh);
   }
   districts.clear();
-  function buildingCandidateIsSafe(x, z, width, depth, yaw) {
-    const c = Math.cos(yaw), s = Math.sin(yaw);
-    if(atSea(x,z)) return false;
-    const corners = [
-      [0, 0],
-      [-width / 2, -depth / 2], [-width / 2, depth / 2],
-      [width / 2, -depth / 2], [width / 2, depth / 2]
-    ];
-    for (let i = 0; i < corners.length; i++) {
-      const lx = corners[i][0], lz = corners[i][1];
-      const wx = x + lx * c + lz * s;
-      const wz = z - lx * s + lz * c;
-      if (nearestEnvironmentSample(wx, wz).distance < 13.5) return false;
+  const plots=footprints.map(([,ring])=>new THREE.Box2().setFromPoints(outline(ring)).expandByScalar(1.8));
+  const testPoint=new THREE.Vector2();
+  function hasBuilding(x,z,radius=0){
+    testPoint.set(x,z);
+    return plots.some(box=>box.distanceToPoint(testPoint)<=radius);
+  }
+  // Comprobar el radio completo contra todos los tramos, incluidos los
+  // ramales próximos de una horquilla. Se reserva un margen de interpolación.
+  function freeSite(p,radius){
+    if(atSea(p.x,p.z)||hasBuilding(p.x,p.z,radius)||
+       Math.hypot(p.x-casinoCenter.x,p.z-casinoCenter.z)<28+radius) return false;
+    for(let i=0;i<collisionSegments.length;i++){
+      const {a,b,halfWidth}=collisionSegments[i];
+      const x=p.x-a.x,z=p.z-a.z;
+      if(Math.abs(x)>18||Math.abs(z)>18) continue;
+      const dx=b.x-a.x,dz=b.z-a.z;
+      const u=THREE.MathUtils.clamp((x*dx+z*dz)/(dx*dx+dz*dz||1),0,1);
+      const limit=Math.max(halfWidth,collisionSegments[(i+1)%collisionSegments.length].halfWidth)+1.5+radius+.12;
+      if((x-dx*u)**2+(z-dz*u)**2<limit*limit) return false;
     }
     return true;
   }
-
   // Casino de Monte-Carlo, fachada orientada a la plaza.
   const casinoCenter=new THREE.Vector3(54*scale,0,12*scale);
   const casinoFrame=getFrameAtDistance(905/3337);
@@ -850,12 +856,14 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
 
   // Palmeras y farolas instanciadas; todas se validan con centro y huella.
   const lampCandidates = [];
-  for (let u = 0.035; u < 0.99; u += 0.018) {
-    if (u > 0.56 && u < 0.87) continue;
-    const frame = getFrameAtDistance(u);
-    for (const side of [-1, 1]) {
-      const lamp = frame.center.clone().addScaledVector(frame.lateral, side * 17);
-      if (buildingCandidateIsSafe(lamp.x, lamp.z, 1.2, 1.2, 0)) lampCandidates.push({ x: lamp.x, z: lamp.z, y: frame.center.y });
+  for(let m=35;m<3310;m+=m>=700&&m<950?24:55){
+    if(m>=1609&&m<=1916) continue;
+    const frame=getFrameAtDistance(m/3337);
+    for(const side of [-1,1]){
+      const lamp=frame.center.clone().addScaledVector(frame.lateral,side*(frame.width+3.2));
+      if(freeSite(lamp,.81)&&Math.abs(terrainY(lamp.x,lamp.z)-lamp.y)<1.5){
+        lampCandidates.push({x:lamp.x,z:lamp.z,y:terrainY(lamp.x,lamp.z)});
+      }
     }
   }
 
@@ -956,11 +964,43 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     return a+b<=1 ? y00*(1-a-b)+y10*a+y01*b : y11*(a+b-1)+y10*(1-b)+y01*(1-a);
   }
   const trees=[];
-  const plots=footprints.map(([,ring])=>new THREE.Box2().setFromPoints(outline(ring)).expandByScalar(1.8));
-  const testPoint=new THREE.Vector2();
-  function hasBuilding(x,z){
-    testPoint.set(x,z);
-    return plots.some(b=>b.containsPoint(testPoint));
+  // Jardines de la plaza del Casino. Reservar el espacio de las copas
+  // antes de distribuir las gradas y los demás árboles.
+  const beds=[];
+  const garden=[];
+  for(let m=710;m<=950;m+=6){
+    const f=getFrameAtDistance(m/3337);
+    for(const side of [-1,1]){
+      const palm=(m-710)%18===0;
+      const radius=palm?4.3:1.05;
+      for(const depth of [3+radius,7+radius,12+radius,17+radius]){
+        const p=f.center.clone().addScaledVector(f.lateral,side*(f.width+depth));
+        if(!freeSite(p,radius)||Math.abs(terrainY(p.x,p.z)-p.y)>2.5||
+           lampCandidates.some(l=>Math.hypot(l.x-p.x,l.z-p.z)<radius+1)||
+           garden.some(q=>Math.hypot(q.x-p.x,q.z-p.z)<radius+q.radius)) continue;
+        const site={x:p.x,y:terrainY(p.x,p.z),z:p.z,radius,palm};
+        garden.push(site);
+        if(palm) trees.push(site);
+        else beds.push(site);
+        break;
+      }
+    }
+  }
+  if(beds.length){
+    const shrubs=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1,1),
+      new THREE.MeshStandardMaterial({roughness:1}),beds.length);
+    shrubs.name='Jardins_Casino';
+    const bush=new THREE.Object3D();
+    beds.forEach((p,i)=>{
+      bush.position.set(p.x,p.y+.31,p.z);
+      bush.scale.set(.96,.65+.15*(i%3),.89);
+      bush.rotation.y=i*2.4;
+      bush.updateMatrix();
+      shrubs.setMatrixAt(i,bush.matrix);
+      shrubs.setColorAt(i,new THREE.Color([0x497334,0x638440,0x315a39][i%3]));
+    });
+    shrubs.castShadow=shrubs.receiveShadow=true;
+    group.add(shrubs);
   }
   // Tribunas cortas y rectas. Cada bloque comparte una malla de público.
   const stands=[];
@@ -968,18 +1008,17 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   const poolBounds=new THREE.Box2().setFromPoints(outline(pool[0]));
   const garageBounds=new THREE.Box3().setFromObject(garages);
   function fitsStand(f,side){
-    for(const x of [0,-5,5,-2.5,2.5]){
-      for(const depth of [2,5.4,3.7]){
+    // Discos solapados de radio 0.75 m cubren toda la planta de 10 x 3.5 m.
+    for(let x=-5;x<=5;x++){
+      for(let j=0;j<=4;j++){
         const p=f.center.clone().addScaledVector(f.tangent,x)
-          .addScaledVector(f.lateral,side*(f.width+depth));
-        if(poolBounds.containsPoint(testPoint.set(p.x,p.z))||hasBuilding(p.x,p.z)||atSea(p.x,p.z)||
-           Math.hypot(p.x-casinoCenter.x,p.z-casinoCenter.z)<32 ||
+          .addScaledVector(f.lateral,side*(f.width+2.55+j*.875));
+        if(!freeSite(p,.75)||poolBounds.distanceToPoint(testPoint.set(p.x,p.z))<.75 ||
            pitSamples.some(q=>q.distanceToSquared(p)<5**2)||
            garageBounds.distanceToPoint(p)<1 ||
-           lampCandidates.some(l=>(l.x-p.x)**2+(l.z-p.z)**2<1)||
+           lampCandidates.some(l=>(l.x-p.x)**2+(l.z-p.z)**2<2.56)||
+           garden.some(q=>Math.hypot(q.x-p.x,q.z-p.z)<q.radius+.75)||
            Math.abs(terrainY(p.x,p.z)-p.y)>1.25) return false;
-        const near=nearestEnvironmentSample(p.x,p.z);
-        if(near.distance<halfWidthAt(near.sample.u)+1.1) return false;
       }
     }
     return true;
@@ -988,7 +1027,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     for(let m=start;m<end;m+=12){
       const f=getFrameAtDistance(m/3337);
       for(const side of [-1,1]){
-        const center=f.center.clone().addScaledVector(f.lateral,side*(f.width+3.7));
+        const center=f.center.clone().addScaledVector(f.lateral,side*(f.width+4.3));
         if(stands.some(s=>s.center.distanceToSquared(center)<11**2)||!fitsStand(f,side)) continue;
         stands.push({center,yaw:Math.atan2(-side*f.lateral.x,-side*f.lateral.z)});
         break;
@@ -998,15 +1037,17 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   addGrandstands(group,stands.concat(terraces));
   // Mantener libres la vía de boxes, la salida, las fachadas y el agua.
   for(let m=42;m<3030;m+=12+foliageRandom()*7){
-    if((m>1510&&m<1890)||(m>2490&&m<3030)) continue;
+    if((m>1605&&m<1920)||(m>2490&&m<3030)) continue;
     const frame=getFrameAtDistance(m/3337);
     for(const side of [-1,1]){
       if(m<165 && side>0) continue;
       const p=frame.center.clone().addScaledVector(frame.lateral,side*(frame.width+4.4+foliageRandom()*4));
-      const near=nearestEnvironmentSample(p.x,p.z);
-      if(stands.some(s=>s.center.distanceToSquared(p)<49) || near.distance<10 || atSea(p.x,p.z) || hasBuilding(p.x,p.z) ||
-         Math.hypot(p.x-casinoCenter.x,p.z-casinoCenter.z)<28) continue;
-      trees.push({x:p.x,y:terrainY(p.x,p.z),z:p.z,palm:foliageRandom()<.45});
+      const palm=foliageRandom()<.45;
+      const radius=palm?4.3:3.45;
+      if(!freeSite(p,radius)||stands.some(s=>s.center.distanceToSquared(p)<(5.4+radius)**2)||
+         garden.some(q=>Math.hypot(q.x-p.x,q.z-p.z)<q.radius+radius)||
+         lampCandidates.some(l=>Math.hypot(l.x-p.x,l.z-p.z)<radius+.81)) continue;
+      trees.push({x:p.x,y:terrainY(p.x,p.z),z:p.z,palm});
     }
   }
   for(const palm of [true,false]){
@@ -1052,6 +1093,9 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     dummy.updateMatrix();
     lampHeads.setMatrixAt(i, dummy.matrix);
   }
+  lampPosts.name='Lampadaires';
+  lampHeads.name='Luminaires';
+  lampPosts.count=lampHeads.count=lampCandidates.length;
   lampPosts.instanceMatrix.needsUpdate = true;
   lampHeads.instanceMatrix.needsUpdate = true;
   group.add(lampPosts, lampHeads);
@@ -1175,59 +1219,97 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   // Cordillera continua detrás de la ciudad. La misma malla sirve de suelo
   // para la vegetación, incluso en los límites entre sectores.
   addMountainForest(group,terrainCenterX,terrainCenterZ,terrainWidth*.65,terrainDepth*.62);
-  // TÚNEL: estructura continua siguiendo exactamente la curva entre Portier y el puerto.
-  const tunnelStart = 1519 / 3337;
-  const tunnelEnd = 1886 / 3337;
-  const tunnelLength = curve.getLength() * (tunnelEnd - tunnelStart);
-  const tunnelSteps = Math.ceil(tunnelLength / 5.5);
-  const tunnelWallMaterial = new THREE.MeshStandardMaterial({ color: 0x484d55, ...pavement });
-  const tunnelRoofMaterial = new THREE.MeshStandardMaterial({ color: 0x34383e, ...pavement });
-  const tunnelWalls = new THREE.InstancedMesh(new THREE.BoxGeometry(0.9, 6.5, 5.8), tunnelWallMaterial, tunnelSteps * 2);
-  const tunnelRoof = new THREE.InstancedMesh(new THREE.BoxGeometry(TRACK_WIDTH + 3.5, 0.9, 5.8), tunnelRoofMaterial, tunnelSteps);
-  const tunnelSeaColumns = new THREE.InstancedMesh(new THREE.BoxGeometry(0.9, 6.5, 0.9), tunnelWallMaterial, Math.max(1, Math.ceil(tunnelLength / 12)));
-  const tunnelLEDs = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(3.2, 0.16, 1.0),
-    new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 2.5, roughness: 0.25 }),
-    Math.max(1, Math.ceil(tunnelLength / 15))
-  );
-  const tunnelDummy = new THREE.Object3D();
-  let tunnelColumnIndex = 0;
-  let tunnelLedIndex = 0;
-  for (let i = 0; i < tunnelSteps; i++) {
-    const u = tunnelStart + (i + 0.5) / tunnelSteps * (tunnelEnd - tunnelStart);
-    const frame = getFrameAtDistance(u);
-    const yaw = Math.atan2(frame.tangent.x, frame.tangent.z);
-    const inlandWall = frame.center.clone().addScaledVector(frame.lateral, -frame.width - 0.45);
-    tunnelDummy.position.set(inlandWall.x, frame.center.y + 3.25, inlandWall.z);
-    tunnelDummy.rotation.set(0, yaw, 0);
-    tunnelDummy.updateMatrix();
-    tunnelWalls.setMatrixAt(i, tunnelDummy.matrix);
-    tunnelDummy.position.set(frame.center.x, frame.center.y + 6.85, frame.center.z);
-    tunnelDummy.rotation.set(0, yaw, 0);
-    tunnelDummy.scale.set(1, 1, 1);
-    tunnelDummy.updateMatrix();
-    tunnelRoof.setMatrixAt(i, tunnelDummy.matrix);
-    if (i % Math.max(1, Math.round(12 / (tunnelLength / tunnelSteps))) === 0 && tunnelColumnIndex < tunnelSeaColumns.count) {
-      const seaSide = frame.center.clone().addScaledVector(frame.lateral, frame.width + 0.5);
-      tunnelDummy.position.set(seaSide.x, frame.center.y + 3.25, seaSide.z);
-      tunnelDummy.updateMatrix();
-      tunnelSeaColumns.setMatrixAt(tunnelColumnIndex++, tunnelDummy.matrix);
+  // Louis II. Los portales son las secciones de los metros 1610 y 1915.
+  // El perfil se barre en el plano lateral de la spline, sin cajas salientes.
+  const startM=1610, endM=1915, steps=Math.ceil((endM-startM)/2);
+  const frames=Array.from({length:steps+1},(_,i)=>{
+    const m=startM+(endM-startM)*i/steps;
+    return {...getFrameAtDistance(m/3337),m};
+  });
+  const tunnel=new THREE.Group();
+  tunnel.name='Tunnel_Louis_II';
+  tunnel.userData={startM,endM};
+  group.add(tunnel);
+  const concrete=new THREE.MeshStandardMaterial({...pavement,color:0x999fa5,side:THREE.DoubleSide});
+  const arch=new THREE.MeshStandardMaterial({...pavement,color:0x747a82,side:THREE.DoubleSide});
+  const spring=4.8,rise=1.85,thickness=.48,divisions=24;
+  function shell(name,material,profile){
+    const vertices=[],indices=[],uv=[];
+    const stride=profile(frames[0].width+.48).length;
+    for(let i=0;i<=steps;i++){
+      const {center,lateral,width,m}=frames[i];
+      const ring=profile(width+.48);
+      let across=0;
+      for(let j=0;j<stride;j++){
+        const [x,y]=ring[j];
+        vertices.push(center.x+lateral.x*x,center.y+y,center.z+lateral.z*x);
+        if(j) across+=Math.hypot(x-ring[j-1][0],y-ring[j-1][1]);
+        uv.push((m-startM)/10,across/10);
+        if(i && j){
+          const k=i*stride+j;
+          indices.push(k-stride-1,k-stride,k,k-stride-1,k,k-1);
+        }
+      }
     }
-    if (i % Math.max(1, Math.round(15 / (tunnelLength / tunnelSteps))) === 0 && tunnelLedIndex < tunnelLEDs.count) {
-      tunnelDummy.position.set(frame.center.x, frame.center.y + 6.35, frame.center.z);
-      tunnelDummy.scale.set(1, 1, 1);
-      tunnelDummy.updateMatrix();
-      tunnelLEDs.setMatrixAt(tunnelLedIndex++, tunnelDummy.matrix);
+    // Cerrar el espesor en ambos portales sin tapar el vano.
+    for(const offset of [0,steps*stride]){
+      for(let j=0;j<(stride-3)/2;j++){
+        const a=offset+j,b=offset+stride-2-j;
+        indices.push(a,a+1,b,b,a+1,b-1);
+      }
     }
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+    geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const mesh=new THREE.Mesh(geo,material);
+    mesh.name=name;
+    mesh.castShadow=mesh.receiveShadow=true;
+    tunnel.add(mesh);
   }
-  tunnelWalls.count = tunnelSteps;
-  tunnelWalls.instanceMatrix.needsUpdate = true;
-  tunnelRoof.instanceMatrix.needsUpdate = true;
-  tunnelSeaColumns.count = tunnelColumnIndex;
-  tunnelLEDs.count = tunnelLedIndex;
-  tunnelSeaColumns.instanceMatrix.needsUpdate = true;
-  tunnelLEDs.instanceMatrix.needsUpdate = true;
-  group.add(tunnelWalls, tunnelRoof, tunnelSeaColumns, tunnelLEDs);
+  shell('Voute_Louis_II',arch,w=>{
+    const arc=Array.from({length:divisions+1},(_,j)=>{
+      const angle=Math.PI*j/divisions;
+      return [w*Math.cos(angle),spring+rise*Math.sin(angle)];
+    });
+    return [...arc,...arc.map(([x,y])=>[x,y+thickness]).reverse(),arc[0]];
+  });
+  function wall(side,low,high){
+    return w=>{
+      const x=side*w,z=side*(w+thickness);
+      return [[x,low],[x,high],[z,high],[z,low],[x,low]];
+    };
+  }
+  shell('Mur_Louis_II',concrete,wall(1,-.4,spring+thickness));
+  shell('Parapet_Louis_II',concrete,wall(-1,-.4,1.22));
+  shell('Linteau_Louis_II',concrete,wall(-1,spring-.42,spring+thickness));
+  // Vanos hacia el puerto y dos hileras de luminarias bajo la bóveda.
+  const pillars=new THREE.InstancedMesh(new THREE.BoxGeometry(.48,spring,1.12),concrete,26);
+  const ledOffset=2.35,lights=Math.floor((endM-startM)/10);
+  const leds=new THREE.InstancedMesh(new THREE.BoxGeometry(.32,.11,3.5),
+    new THREE.MeshStandardMaterial({color:0xffffff,emissive:0xe4f3ff,emissiveIntensity:3.1}),lights*2);
+  const mount=new THREE.Object3D();
+  function fixture(mesh,i,m,offset,y){
+    const f=getFrameAtDistance(m/3337);
+    mount.position.copy(f.center).addScaledVector(f.lateral,offset(f.width+.48));
+    mount.position.y+=y(f.width+.48);
+    mount.rotation.y=Math.atan2(f.tangent.x,f.tangent.z);
+    mount.updateMatrix();
+    mesh.setMatrixAt(i,mount.matrix);
+  }
+  for(let i=0;i<pillars.count;i++){
+    fixture(pillars,i,startM+1+i*(endM-startM-2)/(pillars.count-1),w=>-w-thickness/2,()=>spring/2);
+  }
+  for(let i=0;i<leds.count;i++){
+    fixture(leds,i,startM+7.5+10*Math.floor(i/2),()=>i%2?ledOffset:-ledOffset,
+      w=>spring+rise*Math.sqrt(1-(ledOffset/w)**2)-.17);
+  }
+  pillars.name='Piliers_Louis_II';
+  leds.name='LED_Louis_II';
+  pillars.castShadow=pillars.receiveShadow=true;
+  pillars.userData.occluder=true;
+  tunnel.add(pillars,leds);
 
   // Pórtico de salida/meta y semáforos rojos emisivos en u=0.
   const startFrame = getFrameAtDistance(0);
@@ -1310,7 +1392,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   group.add(fencePosts, fencePanels);
 
   // Estos indicadores se copian a cada sector en partitionCircuit.
-  for(const mesh of [tunnelWalls,tunnelRoof,tunnelSeaColumns,posts,beams,fencePosts,
+  for(const mesh of [posts,beams,fencePosts,
                     gantryBeam,lampPosts,lampHeads,curbs]){
     mesh.castShadow=mesh.receiveShadow=true;
   }
@@ -1318,7 +1400,6 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   gantry.traverse(obj=>{
     if(obj.material===gantryMaterial) obj.castShadow=obj.receiveShadow=true;
   });
-  for (const box of [tunnelWalls, tunnelRoof]) box.userData.occluder = true;
   const sectors = partitionCircuit(group, road, terrain);
   const updateOcclusion = createOcclusionTest(group,occluderBoxes);
 
@@ -1327,7 +1408,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   scene.fog = new THREE.FogExp2(0x9bc9dc, 0.00072);
 
   return {
-    group,
+    group, occluderBoxes, waterTime,
     updateOcclusion,
     updateWater(dt){ waterTime.value+=dt; },
     road: sectors.get(road) ?? road,
