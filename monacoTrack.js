@@ -930,7 +930,11 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     return {center,lateral:f.lateral};
   });
   addMediaTents(group,mediaSites);
+  // Despejar la derecha de Beau Rivage junto a Aramco. Delimitar por
+  // parcelas completas en coordenadas OSM, sin renumerar el resto de la ciudad.
+  const clearRivage=ring=>ring.every((v,i)=>i%2 ? v>=224 && v<=257 : v>=-272 && v<=-159);
   for (const [id,[height,ring,inside]] of footprints.entries()) {
+    if(clearRivage(ring)) continue;
     if(ring.every((v,i)=>i%2 ? v>=259 && v<=275 : v>=-410 && v<=-334)) continue;
     const pts = outline(ring);
     const center = new THREE.Box2().setFromPoints(pts).getCenter(new THREE.Vector2());
@@ -1064,7 +1068,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     group.add(mesh);
   }
   districts.clear();
-  const plots=footprints.map(([,ring])=>new THREE.Box2().setFromPoints(outline(ring)).expandByScalar(1.8))
+  const plots=footprints.filter(([,ring])=>!clearRivage(ring)).map(([,ring])=>new THREE.Box2().setFromPoints(outline(ring)).expandByScalar(1.8))
     .filter(box=>{const p=box.getCenter(new THREE.Vector2());
       return nearestEnvironmentSample(p.x,p.y).distance<48+box.getSize(new THREE.Vector2()).length()/2;});
   const testPoint=new THREE.Vector2();
