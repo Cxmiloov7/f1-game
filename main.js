@@ -8,6 +8,11 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
+const touchMode=document.querySelector('#touchMode');
+const mobileDevice=matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints>0;
+touchMode.checked=mobileDevice;
+const pixelRatio=()=>Math.min(window.devicePixelRatio,mobileDevice ? 1.15 : 2);
+
 // ESCENA
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x78b6df);
@@ -15,7 +20,7 @@ scene.fog = new THREE.Fog(0x9bc8df, 145, 330);
 
 const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 500);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(pixelRatio());
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 // PCSS requiere leer la profundidad sin comparar para buscar bloqueadores.
@@ -55,7 +60,7 @@ scene.add(new THREE.HemisphereLight(0xffedcf, 0x40513b, 2.15));
 const sun = new THREE.DirectionalLight(0xffe6c4, 2.78);
 sun.position.set(-35, 55, 25);
 sun.castShadow = true;
-sun.shadow.mapSize.set(3072, 3072);
+sun.shadow.mapSize.setScalar(mobileDevice ? 1024 : 3072);
 sun.shadow.bias = -0.00012;
 sun.shadow.normalBias = 0.025;
 sun.shadow.radius = 1.0;
@@ -640,7 +645,7 @@ const soundButton=document.querySelector('#sound');
 let audioContext, raceAudio, muted=false;
 function refreshVolume() {
   raceAudio?.volume(!muted && !document.hidden && document.hasFocus());
-  soundButton.textContent=muted ? 'SONIDO OFF · M' : 'SONIDO ON · M';
+  soundButton.textContent=(muted ? 'SONIDO OFF' : 'SONIDO ON')+(document.body.classList.contains('touchRace') ? '' : ' · M');
   soundButton.setAttribute('aria-pressed',String(!muted));
 }
 function startAudio() {
@@ -673,6 +678,11 @@ const teamSelect = document.querySelector('#teamSelect');
 const driverSelect = document.querySelector('#driverSelect');
 const circuitSelect = document.querySelector('#circuitSelect');
 document.querySelector('#startRace').addEventListener('click', () => {
+  if(touchMode.checked){
+    document.body.classList.add('touchRace');
+    document.querySelector('#touchTools').append(soundButton);
+  }
+  adjustFov();
   soundButton.hidden=false;
   startAudio();
   const selectedTeam = teamSelect.value;
@@ -703,20 +713,80 @@ const speedElement = document.querySelector('#speed');
 const gearElement = document.querySelector('#gear');
 const turboBar = document.querySelector('#turboBar');
 
+const touchControls=document.querySelector('#touchControls');
+const drsButton=document.querySelector('#drs');
+const pointers=new Map();
+const pads=[...touchControls.querySelectorAll('[data-drive]')];
+const held=new Set();
+let touchDRS=false;
+
+function setDRS(on) {
+  touchDRS=on;
+  drsButton.setAttribute('aria-pressed',String(on));
+}
+function syncPads() {
+  held.clear();
+  for(const {button} of pointers.values()) if(button) held.add(button.dataset.drive);
+  for(const pad of pads) pad.toggleAttribute('data-active',held.has(pad.dataset.drive));
+}
+function clearInput() {
+  pointers.clear();
+  syncPads();
+  setDRS(false);
+  dragging=false;
+  for(const key of Object.keys(keys)) keys[key]=false;
+}
+function adjustFov() {
+  const portrait=touchMode.checked && camera.aspect<1;
+  camera.fov=exterior ? (portrait?75:55) : (portrait?90:72);
+  camera.updateProjectionMatrix();
+}
+function switchCamera() {
+  exterior=!exterior;
+  orbit=0; elevation=.24; dragging=false;
+  car.userData.pilot.visible=exterior;
+  car.userData.cockpit.visible=!exterior;
+  adjustFov();
+}
+
+for (const pad of pads) {
+  pad.addEventListener('pointerdown',e=>{
+    if(e.button!==0) return;
+    e.preventDefault();
+    pad.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId,{pad,button:pad});
+    syncPads();
+  });
+  pad.addEventListener('pointermove',e=>{
+    const input=pointers.get(e.pointerId);
+    if(!input) return;
+    // Deslizar entre los dos botones de una mano sin soltar la otra.
+    const target=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-drive]');
+    const button=target?.parentElement===input.pad.parentElement ? target : null;
+    if(button!==input.button) {input.button=button;syncPads();}
+  });
+  for(const type of ['pointerup','pointercancel','lostpointercapture']){
+    pad.addEventListener(type,e=>{
+      if(pointers.delete(e.pointerId)) syncPads();
+    });
+  }
+}
+touchControls.addEventListener('contextmenu',e=>e.preventDefault());
+drsButton.addEventListener('click',()=>setDRS(!touchDRS));
+document.querySelector('#cameraButton').addEventListener('click',switchCamera);
+document.querySelector('#restartButton').addEventListener('click',resetCar);
+window.addEventListener('blur',clearInput);
+window.addEventListener('pagehide',clearInput);
+document.addEventListener('visibilitychange',()=>{if(document.hidden) clearInput();});
+window.screen.orientation?.addEventListener('change',clearInput);
+
 window.addEventListener('keydown', (event) => {
   const key = event.key.toLowerCase();
   if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(key)) {
     event.preventDefault();
   }
   keys[key] = true;
-  if (key === 'c' && !event.repeat && menu.style.display==='none') {
-    exterior=!exterior;
-    orbit=0; elevation=.24; dragging=false;
-    car.userData.pilot.visible=exterior;
-    car.userData.cockpit.visible=!exterior;
-    camera.fov=exterior?55:72;
-    camera.updateProjectionMatrix();
-  }
+  if (key === 'c' && !event.repeat && menu.style.display==='none') switchCamera();
   if (key === 'm' && !event.repeat) toggleAudio();
   if (key === 'r' && !event.repeat) resetCar();
 });
@@ -724,10 +794,6 @@ window.addEventListener('keydown', (event) => {
 window.addEventListener('keyup', (event) => {
   keys[event.key.toLowerCase()] = false;
 });
-window.addEventListener('blur', () => {
-  for (const key of Object.keys(keys)) keys[key] = false;
-});
-
 // Vector vertical compartido; debe existir antes de la primera llamada a resetCar().
 const worldUp = new THREE.Vector3(0, 1, 0);
 
@@ -772,6 +838,7 @@ function place(auto, meters, lane){
   return yaw;
 }
 function resetCar() {
+  clearInput();
   raceAudio?.reset();
   car.userData.bankAngle = 0;
   Object.assign(state,{yaw:place(car,-144,2.4), speed:0, slip:0, steer:0, turbo:100, meters:-144,
@@ -898,14 +965,14 @@ function update(dt) {
 function updateStep(dt, renderFrame) {
 
   if (menu.style.display !== 'none' || state.finished) dt=0;
-  const forward = keys.w || keys.arrowup;
-  if(dt && forward) state.running=true;
+  const forward = keys.w || keys.arrowup || held.has('w');
+  if(dt && (forward || held.has('s'))) state.running=true;
   if(!state.running) dt=0;
   monacoTrack.redLampMaterial.emissiveIntensity = state.running ? 0 : 2.8;
-  const backward = keys.s || keys.arrowdown;
-  const left = Boolean(keys.a || keys.arrowleft);
-  const right = Boolean(keys.d || keys.arrowright);
-  const turboActive = Boolean(forward && keys[' '] && state.turbo > 0 && dt);
+  const backward = keys.s || keys.arrowdown || held.has('s');
+  const left = Boolean(keys.a || keys.arrowleft || held.has('a'));
+  const right = Boolean(keys.d || keys.arrowright || held.has('d'));
+  const turboActive = Boolean(forward && (keys[' '] || touchDRS) && state.turbo > 0 && dt);
 
   const maxSpeed = 87;
   const maxReverseSpeed = 8;
@@ -934,6 +1001,7 @@ function updateStep(dt, renderFrame) {
   // El límite de reversa restringe el motor, no el impulso de un choque.
   state.speed = Math.min(maxSpeed, state.speed);
 
+  if (touchDRS && state.turbo<=0) setDRS(false);
   if (turboActive) state.turbo = Math.max(0, state.turbo - 27 * dt);
   else state.turbo = Math.min(100, state.turbo + 11 * dt);
 
@@ -1030,7 +1098,10 @@ function updateStep(dt, renderFrame) {
   turboBar.style.width = state.turbo + '%';
   const rank = 1 + rivalesIA.filter(r=>r.meters > state.meters).length;
   const label = state.finished ? 'META' : state.lap ? 'VUELTA '+state.lap+' / '+laps : 'SALIDA';
-  raceInfo.textContent = 'P'+rank+' / 20    '+label+'    '+formatTime(state.time) +
+  const raceLabel=touchMode.checked
+    ? 'P'+rank+'/20 · '+(state.lap&&!state.finished?'V'+state.lap+'/'+laps:label)+' · '
+    : 'P'+rank+' / 20    '+label+'    ';
+  raceInfo.textContent=raceLabel+formatTime(state.time)+
     (isFinite(state.best) ? '\nMEJOR   '+formatTime(state.best) : '');
   drawMap();
   sun.target.position.copy(car.position);
@@ -1069,9 +1140,8 @@ animate();
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
+  adjustFov();
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(pixelRatio());
   composer.setSize(window.innerWidth, window.innerHeight);
 });
-
