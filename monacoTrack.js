@@ -518,6 +518,7 @@ export function createMonacoTrack(scene) {
   // Módulos de boxes a lo largo de la zona recta de la vía de servicio.
   const garages=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),
     new THREE.MeshStandardMaterial({roughness:.65}),180);
+  const terraces=[];
   let garageCount=0;
   const section = (center,yaw,offset,y,w,h,d,color) => {
     dummy.position.set(center.x+offset*Math.cos(yaw),y,center.z-offset*Math.sin(yaw));
@@ -531,6 +532,10 @@ export function createMonacoTrack(scene) {
     const yaw=Math.atan2(tangent.x,tangent.z);
     const center=p.clone().addScaledVector(new THREE.Vector3(tangent.z,0,-tangent.x),8);
     if(nearestEnvironmentSample(center.x,center.z).distance<13) continue;
+    // Terraza sostenida por el techo de cada módulo de boxes.
+    const deck=center.clone().addScaledVector(new THREE.Vector3(tangent.z,0,-tangent.x),3.52);
+    deck.y=7.03;
+    terraces.push({center:deck,yaw:yaw+Math.PI/2,terrace:true});
     section(center,yaw,0,2.4,8,6,5.95,0xe0e1dc);
     section(center,yaw,-4.1,1.75,.22,3.45,5.5,0x282f38);
     section(center,yaw,0,5.6,8.2,2.3,5.95,0x345568);
@@ -814,6 +819,40 @@ export function createMonacoTrack(scene) {
     testPoint.set(x,z);
     return plots.some(b=>b.containsPoint(testPoint));
   }
+  // Tribunas cortas y rectas. Cada bloque comparte una malla de público.
+  const stands=[];
+  const pitSamples=pit.getSpacedPoints(180);
+  const poolBounds=new THREE.Box2().setFromPoints(outline(pool[0]));
+  const garageBounds=new THREE.Box3().setFromObject(garages);
+  function fitsStand(f,side){
+    for(const x of [0,-5,5,-2.5,2.5]){
+      for(const depth of [2,5.4,3.7]){
+        const p=f.center.clone().addScaledVector(f.tangent,x)
+          .addScaledVector(f.lateral,side*(f.width+depth));
+        if(poolBounds.containsPoint(testPoint.set(p.x,p.z))||hasBuilding(p.x,p.z)||atSea(p.x,p.z)||
+           Math.hypot(p.x-casinoCenter.x,p.z-casinoCenter.z)<32 ||
+           pitSamples.some(q=>q.distanceToSquared(p)<5**2)||
+           garageBounds.distanceToPoint(p)<1 ||
+           lampCandidates.some(l=>(l.x-p.x)**2+(l.z-p.z)**2<1)||
+           Math.abs(terrainY(p.x,p.z)-p.y)>1.25) return false;
+        const near=nearestEnvironmentSample(p.x,p.z);
+        if(near.distance<halfWidthAt(near.sample.u)+1.1) return false;
+      }
+    }
+    return true;
+  }
+  for(const [start,end] of [[3150,3330],[8,198],[1940,2420],[2440,2990],[710,950],[1120,1400]]){
+    for(let m=start;m<end;m+=12){
+      const f=getFrameAtDistance(m/3337);
+      for(const side of [-1,1]){
+        const center=f.center.clone().addScaledVector(f.lateral,side*(f.width+3.7));
+        if(stands.some(s=>s.center.distanceToSquared(center)<11**2)||!fitsStand(f,side)) continue;
+        stands.push({center,yaw:Math.atan2(-side*f.lateral.x,-side*f.lateral.z)});
+        break;
+      }
+    }
+  }
+  addGrandstands(group,stands.concat(terraces));
   // Mantener libres la vía de boxes, la salida, las fachadas y el agua.
   for(let m=42;m<3030;m+=12+foliageRandom()*7){
     if((m>1510&&m<1890)||(m>2490&&m<3030)) continue;
@@ -822,7 +861,7 @@ export function createMonacoTrack(scene) {
       if(m<165 && side>0) continue;
       const p=frame.center.clone().addScaledVector(frame.lateral,side*(frame.width+4.4+foliageRandom()*4));
       const near=nearestEnvironmentSample(p.x,p.z);
-      if(near.distance<10 || atSea(p.x,p.z) || hasBuilding(p.x,p.z) ||
+      if(stands.some(s=>s.center.distanceToSquared(p)<49) || near.distance<10 || atSea(p.x,p.z) || hasBuilding(p.x,p.z) ||
          Math.hypot(p.x-casinoCenter.x,p.z-casinoCenter.z)<28) continue;
       trees.push({x:p.x,y:terrainY(p.x,p.z),z:p.z,palm:foliageRandom()<.45});
     }
@@ -1301,7 +1340,7 @@ function createOcclusionTest(root,occluderBoxes) {
         world.premultiply(mesh.matrixWorld);
         const part = local.clone().applyMatrix4(world);
         bounds.union(part);
-        parts.push(part);
+        if(!mesh.userData.maxDistance) parts.push(part);
         if (mesh.userData.occluder) addBlocker(local, part);
       }
     } else {
@@ -1379,7 +1418,8 @@ function createOcclusionTest(root,occluderBoxes) {
     active.length = Math.min(32, active.length);
     for (const block of active) buildVolume(block);
     for (const {mesh, bounds, parts} of targets) {
-      mesh.visible = true;
+      mesh.visible = !mesh.userData.maxDistance || bounds.distanceToPoint(eye)<mesh.userData.maxDistance;
+      if(!mesh.visible) continue;
       if (!view.intersectsBox(bounds) || !active.length) continue;
       if (mesh.castShadow && sun?.castShadow && sun.shadow.getFrustum().intersectsBox(bounds)) continue;
       if (covered(bounds) || (parts.length && parts.every(hiddenPart))) mesh.visible = false;
@@ -1540,5 +1580,120 @@ function addYachts(group, berths, mapScale, waterY) {
       if(pieces===hull) batch.setColorAt(i,new THREE.Color(paints[i%paints.length]));
     });
     group.add(batch);
+  }
+}
+
+// Colores de camiseta por instancia, piel y postura independientes de la camiseta.
+function addGrandstands(root,stands){
+  if(!stands.length) return;
+  let seed=713;
+  const rand=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296);
+  const shirts=[0xe51a27,0xffffff,0x163269,0xff8210,0x03968f,0x2666c2,0xffcc34,0x252633,0xf6ece0];
+  const skins=[0xe9ab81,0x985635,0xffc79c,0x683927,0xcf8860].map(c=>new THREE.Color(c));
+  const cube=new THREE.BoxGeometry();
+  const vertices=[],normals=[],colors=[],masks=[],indices=[];
+  function part(x,y,z,w,h,d,color,mask=0,angle=0){
+    const box=cube.clone().scale(w,h,d).rotateZ(angle).translate(x,y,z);
+    const base=vertices.length/3;
+    vertices.push(...box.attributes.position.array);
+    normals.push(...box.attributes.normal.array);
+    const tint=new THREE.Color(color);
+    for(let i=0;i<box.attributes.position.count;i++){
+      colors.push(tint.r,tint.g,tint.b);
+      masks.push(mask);
+    }
+    for(const i of box.index.array) indices.push(base+i);
+  }
+  for(const s of [-1,1]){
+    part(s*.103,.385,0,.163,.73,.23,0x253040);
+    part(s*.103,.055,.04,.17,.11,.32,0x171820);
+    part(s*.249,1.20,0,.115,.20,.21,0xffffff,1);
+    part(s*.265,.92,0,.095,.42,.12,0xffffff,s===1?3:2,s*.08);
+  }
+  part(0,1.01,0,.405,.61,.27,0xffffff,1);
+  part(0,1.365,0,.13,.13,.14,0xffffff,2);
+  part(0,1.51,.01,.22,.245,.22,0xffffff,2);
+  part(0,1.64,0,.24,.085,.245,0x32221b);
+  part(0,1.67,0,.25,.09,.26,0xffffff,4);
+  part(0,1.63,.16,.235,.027,.115,0xffffff,4);
+  const model=new THREE.BufferGeometry();
+  for(const [name,data,size] of [['position',vertices,3],['normal',normals,3],['color',colors,3],['region',masks,1]])
+    model.setAttribute(name,new THREE.Float32BufferAttribute(data,size));
+  model.setIndex(indices);
+  // Incluir el brazo levantado en los límites usados por ambos tipos de culling.
+  model.computeBoundingBox();
+  model.boundingBox.max.set(.65,1.9,.25);
+  model.boundingSphere=model.boundingBox.getBoundingSphere(new THREE.Sphere());
+  const fans=new THREE.MeshLambertMaterial({vertexColors:true,emissive:0x15151a});
+  fans.onBeforeCompile=shader=>{
+    shader.vertexShader='attribute float region; attribute vec4 fanStyle;\n'+shader.vertexShader
+      .replace('#include <color_vertex>',`
+        vColor.xyz = color;
+        if(region==1.0 || region==4.0) vColor.xyz=instanceColor;
+        if(region==2.0 || region==3.0) vColor.xyz=fanStyle.rgb;
+      `)
+      .replace('#include <begin_vertex>',`
+        #include <begin_vertex>
+        if(region==3.0 && fanStyle.a>0.5){
+          transformed.xy=vec2(.26,1.12)+mat2(-.86,.51,-.51,-.86)*(position.xy-vec2(.26,1.12));
+        }
+        if(region==4.0 && fanStyle.a<0.0) transformed=vec3(0.,1.64,0.);
+      `);
+  };
+  const steel=new THREE.MeshLambertMaterial();
+  const pose=new THREE.Object3D(), tint=new THREE.Color();
+  for(const {center,yaw,terrace} of stands){
+    const stand=new THREE.Group();
+    stand.position.copy(center);
+    stand.rotation.y=yaw;
+    const steps=new THREE.InstancedMesh(cube,steel,12);
+    steps.name='Tribune_Monaco';
+    let n=0;
+    function block(x,y,z,w,h,d,color){
+      pose.position.set(x,y,z); pose.scale.set(w,h,d); pose.rotation.set(0,0,0); pose.updateMatrix();
+      steps.setMatrixAt(n,pose.matrix); steps.setColorAt(n++,tint.setHex(color));
+    }
+    const geo=new THREE.BufferGeometry();
+    geo.setIndex(model.index);
+    for(const [key,a] of Object.entries(model.attributes)) geo.setAttribute(key,a);
+    geo.boundingBox=model.boundingBox;
+    geo.boundingSphere=model.boundingSphere;
+    const style=new THREE.InstancedBufferAttribute(new Float32Array(60*4),4);
+    geo.setAttribute('fanStyle',style);
+    const crowd=new THREE.InstancedMesh(geo,fans,60);
+    crowd.name='Public_Monaco';
+    crowd.userData.maxDistance=185;
+    let count=0;
+    for(let row=0;row<(terrace?2:4);row++){
+      const z=(terrace ? .42 : 1.26)-.84*row, y=terrace?0:1.65+.48*row;
+      if(!terrace){
+        block(0,(y-1.6)/2,z,10,y+1.6,.84,0x535f6e);
+        block(0,y-.055,z+.42,10,.11,.04,0xd8dde1);
+      }
+      const cols=terrace?4:7;
+      for(let col=-cols;col<=cols;col++){
+        if(rand()<.09) continue;
+        const h=.88+rand()*.22;
+        pose.position.set(col*.63+(rand()-.5)*.10,y,z+(rand()-.5)*.14);
+        pose.scale.set(.88+rand()*.19,h,h);
+        pose.rotation.set(0,(rand()-.5)*1.15,0); pose.updateMatrix();
+        crowd.setMatrixAt(count,pose.matrix);
+        crowd.setColorAt(count,tint.setHex(shirts[Math.floor(rand()*shirts.length)]));
+        const skin=skins[Math.floor(rand()*skins.length)];
+        style.setXYZW(count++,skin.r,skin.g,skin.b,rand()<.23?1:rand()<.52?-1:0);
+      }
+    }
+    crowd.count=count;
+    if(terrace){
+      for(const x of [-2.9,0,2.9]) block(x,.52,.95,.055,1.04,.055,0x404754);
+      for(const y of [.48,1.04]) block(0,y,.95,6,.06,.06,0xbbc4ca);
+    }else{
+      block(0,1.28,1.69,10,.66,.06,0xc41631);
+      block(0,1.04,1.73,10,.18,.03,0xfffafa);
+      for(const x of [-4.92,4.92]) block(x,2.18,1.62,.065,1.1,.065,0xbac4cd);
+    }
+    steps.count=n;
+    stand.add(steps,crowd);
+    root.add(stand);
   }
 }
