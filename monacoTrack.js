@@ -1107,13 +1107,15 @@ export function createMonacoTrack(scene) {
   fencePanels.instanceMatrix.needsUpdate = true;
   group.add(fencePosts, fencePanels);
 
+  const sectors = partitionCircuit(group, road, terrain);
+
   // Atmósfera de Costa Azul.
   scene.background = new THREE.Color(0x83c5ee);
   scene.fog = new THREE.FogExp2(0x9bc9dc, 0.00072);
 
   return {
     group,
-    road,
+    road: sectors.get(road) ?? road,
     curve,
     redLampMaterial,
     gpsCoordinates,
@@ -1122,11 +1124,97 @@ export function createMonacoTrack(scene) {
     trackWidth: TRACK_WIDTH,
     halfWidth: HALF_WIDTH,
     collisionSegments,
-    guardrailPosts: posts,
-    guardrailBeams: beams,
-    curbs,
+    guardrailPosts: sectors.get(posts) ?? posts,
+    guardrailBeams: sectors.get(beams) ?? beams,
+    curbs: sectors.get(curbs) ?? curbs,
     getNearestTrackPoint,
     isOutsideBarrier
   };
 }
 
+// Three.js descarta una malla completa por su esfera. Dividimos la geometría
+// estática una sola vez para que cada cámara (incluidas las de sombras)
+// pueda descartar sectores independientes sin cambiar .visible por fotograma.
+function partitionCircuit(root, road, terrain) {
+  const matrix = new THREE.Matrix4();
+  const color = new THREE.Color();
+  const vertex = new THREE.Vector3();
+  const sectors = new Map();
+
+  function addToCell(cells, x, z, size, index) {
+    const key = Math.floor(x / size) + ',' + Math.floor(z / size);
+    if (!cells.has(key)) cells.set(key, []);
+    cells.get(key).push(index);
+  }
+
+  for (const source of [...root.children]) {
+    const cells = new Map();
+    const indexed = source === road || source === terrain;
+    if (indexed) {
+      const { index, attributes } = source.geometry;
+      for (let i = 0; i < index.count; i += 3) {
+        vertex.fromBufferAttribute(attributes.position, index.getX(i));
+        addToCell(cells, vertex.x, vertex.z, source === road ? 110 : 220, i);
+      }
+    } else if (source.isInstancedMesh && source.count >= 24) {
+      for (let i = 0; i < source.count; i++) {
+        source.getMatrixAt(i, matrix);
+        vertex.setFromMatrixPosition(matrix);
+        addToCell(cells, vertex.x, vertex.z, 180, i);
+      }
+    }
+    if (cells.size < 2) continue;
+
+    const sector = new THREE.Group();
+    sector.name = source.name || 'Monaco_Sectors_' + source.id;
+    sector.position.copy(source.position);
+    sector.quaternion.copy(source.quaternion);
+    sector.scale.copy(source.scale);
+    for (const [key, members] of cells) {
+      let mesh;
+      if (indexed) {
+        // Compartir atributos mantiene normales y UV idénticas en los bordes.
+        // Los límites solo incluyen los vértices referenciados por este índice.
+        const geometry = new THREE.BufferGeometry();
+        for (const [name, attr] of Object.entries(source.geometry.attributes)) {
+          geometry.setAttribute(name, attr);
+        }
+        const indices = [];
+        const box = new THREE.Box3();
+        for (const start of members) {
+          for (let j = start; j < start + 3; j++) {
+            const id = source.geometry.index.getX(j);
+            indices.push(id);
+            box.expandByPoint(vertex.fromBufferAttribute(geometry.attributes.position, id));
+          }
+        }
+        geometry.setIndex(indices);
+        geometry.boundingBox = box;
+        geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+        geometry.boundingSphere.radius += 0.001; // Margen de redondeo en los bordes.
+        mesh = new THREE.Mesh(geometry, source.material);
+      } else {
+        mesh = new THREE.InstancedMesh(source.geometry, source.material, members.length);
+        members.forEach((id, i) => {
+          source.getMatrixAt(id, matrix);
+          mesh.setMatrixAt(i, matrix);
+          if (source.instanceColor) {
+            source.getColorAt(id, color);
+            mesh.setColorAt(i, color);
+          }
+        });
+        mesh.computeBoundingSphere();
+      }
+      mesh.name = sector.name + '_' + key;
+      mesh.castShadow = source.castShadow;
+      mesh.receiveShadow = source.receiveShadow;
+      mesh.renderOrder = source.renderOrder;
+      mesh.frustumCulled = true;
+      sector.add(mesh);
+    }
+    root.remove(source);
+    root.add(sector);
+    sectors.set(source, sector);
+  }
+  return sectors;
+}
