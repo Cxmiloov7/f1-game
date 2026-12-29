@@ -1,7 +1,7 @@
 import { surface } from './pbr.js';
 import * as THREE from 'three';
 
-import {route,coast,piers,berths,pool,pitLane,footprints,streets,parks,parkTrees} from './monacoGeo.js';
+import {route,coast,piers,berths,pool,pitLane,footprints,streets,parks,parkTrees,fairmont} from './monacoGeo.js';
 
 export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,25).normalize()) {
   const group = new THREE.Group();
@@ -634,7 +634,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     const mid=a.clone().lerp(b,.5);
     const near=nearestEnvironmentSample(mid.x,mid.y);
     const facing=(near.sample.center.x-mid.x)*nx+(near.sample.center.z-mid.y)*nz;
-    const street=near.distance<65 && facing>-.2 && length>2.6;
+    const street=(batch.zone==='Fairmont_Monte_Carlo' || (near.distance<65 && facing>-.2)) && length>2.6;
     const zone=Math.floor(mid.x/48)+'_'+Math.floor(mid.y/48);
     const yaw=Math.atan2(nx,nz);
     function box(x,y,z,w,h,d,color,fine=false,tilt=0,finish=null){
@@ -845,6 +845,54 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
       occluderBoxes.push(new THREE.Box3(new THREE.Vector3((x-r)*scale,bottom,(z-r)*scale),
         new THREE.Vector3((x+r)*scale,top-.1,(z+r)*scale)));
     }
+  }
+  // Fairmont Monte Carlo, OSM relation 2093796. El hotel cruza la vía.
+  // Solo se recortan los apoyos, nunca el tablero ni las plantas superiores.
+  {
+    const outer=outline(fairmont.outer), courtyard=outline(fairmont.courtyard);
+    const poolRing=outline(fairmont.pool);
+    const batch=buildingBatch('Fairmont_Monte_Carlo',false);
+    const tint=new THREE.Color(0xf5eee0);
+    const underside=getFrameAtDistance(1610/3337).center.y+7.45;
+    const base=underside+1.45, top=base+fairmont.levels*3.4;
+    const limestone=new THREE.MeshStandardMaterial({...pavement,color:0xd6d1c6});
+    function slabHotel(name,ring,low,high,material,holes=[]){
+      const xy=loop=>loop.map(p=>new THREE.Vector2(p.x,-p.y));
+      const shape=new THREE.Shape(xy(ring));
+      shape.holes=holes.map(h=>new THREE.Path(xy(h)));
+      const geo=new THREE.ExtrudeGeometry(shape,{depth:high-low,bevelEnabled:false});
+      geo.rotateX(-Math.PI/2);
+      const uv=geo.attributes.uv;
+      for(let i=0;i<uv.count;i++) uv.setXY(i,uv.getX(i)/8,uv.getY(i)/8);
+      const mesh=new THREE.Mesh(geo,material);
+      mesh.name='Fairmont_'+name;
+      mesh.position.y=low;
+      mesh.castShadow=mesh.receiveShadow=true;
+      group.add(mesh);
+    }
+    for(const ring of fairmont.supports) slabHotel('Socle',outline(ring),-5,underside,limestone);
+    slabHotel('Dalle',outer,underside,base,limestone);
+    slabHotel('Terrasse',outer,top,top+.26,limestone,[courtyard,poolRing]);
+    slabHotel('Piscine',poolRing,top-.15,top+.2,
+      new THREE.MeshPhysicalMaterial({color:0x179eab,roughness:.15,clearcoat:1}));
+    slabHotel('Patio',courtyard,base,base+.12,new THREE.MeshStandardMaterial({color:0x59754d}));
+    for(const ring of [outer,courtyard]){
+      const sign=(THREE.ShapeUtils.isClockWise(ring)?-1:1)*(ring===outer?1:-1);
+      for(let j=0;j<ring.length;j++){
+        facade(ring[j],ring[(j+1)%ring.length],sign,base,top,base-.24,3000,j,batch,tint);
+      }
+    }
+    // Iluminación de la galería cubierta antes del inicio de la bóveda.
+    const strips=new THREE.InstancedMesh(new THREE.BoxGeometry(.28,.09,4),
+      new THREE.MeshStandardMaterial({color:0xffffff,emissive:0xe4f3ff,emissiveIntensity:2.8}),16);
+    strips.name='Fairmont_LED';
+    for(let i=0;i<16;i++){
+      const f=getFrameAtDistance((1530+10*Math.floor(i/2))/3337);
+      const pos=f.center.clone().addScaledVector(f.lateral,i%2?2.35:-2.35);
+      pos.y=underside-.045;
+      strips.setMatrixAt(i,new THREE.Matrix4().makeRotationY(Math.atan2(f.tangent.x,f.tangent.z)).setPosition(pos));
+    }
+    group.add(strips);
   }
   for(const [key,b] of blocks){
     if(b.glass?.v.length){

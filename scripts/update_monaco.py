@@ -23,7 +23,7 @@ def local(lon,lat):
 bounds=box(*local(W,N),*local(E,S))
 query=f'''[out:xml][timeout:120][bbox:{S},{W},{N},{E}];
 (way["highway"];way["building"];way["landuse"="grass"];way["leisure"="park"];
- way["leisure"="garden"];way["natural"="coastline"];);(._;>;);out body;'''
+ way["leisure"="garden"];way["natural"="coastline"];rel(2093796););(._;>>;);out body;'''
 
 def download():
     if len(sys.argv)>1:
@@ -62,6 +62,21 @@ def generate():
     keepout=circuit.buffer(7.4)
     xml=download()
     nodes={n.get('id'):local(n.get('lon'),n.get('lat')) for n in xml.findall('node')}
+    # Fairmont: keep the elevated multipolygon intact. Only the foundations
+    # are cut back from Boulevard Louis II, which passes underneath it.
+    relation=xml.find("./relation[@id='2093796']")
+    if relation is None: raise ValueError('Missing Fairmont Monte Carlo relation')
+    ways={w.get('id'):w for w in xml.findall('way')}
+    hotel={'relation':2093796,'levels':int(relation.find("tag[@k='building:levels']").get('v'))}
+    for member in relation.findall('member'):
+        way=ways[member.get('ref')]
+        ring=[nodes[q.get('ref')] for q in way.findall('nd')]
+        role='outer' if member.get('role')=='outer' else ('pool' if way.find("tag[@v='swimming_pool']") is not None else 'courtyard')
+        if role in hotel or ring[0]!=ring[-1]: raise ValueError('Check Fairmont member geometry')
+        hotel[role]=flat(LineString(ring))
+        if role=='outer': site=Polygon(ring)
+    if not {'outer','courtyard','pool'} <= hotel.keys(): raise ValueError('Incomplete hotel')
+    hotel['supports']=[flat(p.exterior) for p in polygons(site.difference(keepout)) if p.area>4]
     streets=[]; parks=[]; buildings=[]; coastline=[]; obstacles=[]; green=[]
     widths={'primary':9,'secondary':7.5,'tertiary':7,'residential':5.6,'service':3.6,
             'unclassified':5,'living_street':4,'pedestrian':3,'steps':1.7,'footway':1.7,'path':1.4}
@@ -127,6 +142,7 @@ def generate():
     data+='export const pitLane ='+old.split('export const pitLane =')[1].split('export const footprints =')[0].split('// OSM ')[0]
     data+='// OSM 43.726,7.412,43.746,7.438 — scripts/update_monaco.py\n'
     data+=export('footprints',buildings)+export('streets',streets)+export('parks',parks)+export('parkTrees',trees)
+    data+='export const fairmont = '+json.dumps(hotel,separators=(',',':'))+';\n'
     FILE.write_text(data,encoding='utf8')
 
 if __name__=='__main__':
