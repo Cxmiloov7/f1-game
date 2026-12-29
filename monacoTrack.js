@@ -46,8 +46,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   gpsPoints.forEach(point => point.multiplyScalar(scale));
   curve.updateArcLengths();
 
-  const TRACK_WIDTH = 13.5; // Recta de salida.
-  const HALF_WIDTH = TRACK_WIDTH / 2;
+  const extraPerSide = .5; // Margen adicional para conducción y adelantamientos.
   // Anchuras aproximadas entre barreras, interpoladas en metros de vuelta.
   const widths=[[0,13.5],[130,13.5],[206,10],[335,9.5],[690,10],[820,12],
     [945,10],[1120,9.5],[1265,10.5],[1370,9.5],[1480,10],[1530,11],
@@ -57,8 +56,10 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     const m = (t%1)*3337;
     const i=widths.findIndex(([end])=>end>m);
     const [a,w]=widths[i-1], [b,v]=widths[i];
-    return THREE.MathUtils.lerp(w,v,THREE.MathUtils.smoothstep(m,a,b))/2;
+    return THREE.MathUtils.lerp(w,v,THREE.MathUtils.smoothstep(m,a,b))/2 + extraPerSide;
   }
+  const HALF_WIDTH = halfWidthAt(0);
+  const TRACK_WIDTH = 2*HALF_WIDTH;
   const SAMPLE_COUNT = 4200;
   const UP = new THREE.Vector3(0, 1, 0);
 
@@ -1534,12 +1535,12 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   const gantry = new THREE.Group();
   gantry.name = 'Monaco_Start_Finish_Gantry';
   const gantryMaterial = new THREE.MeshStandardMaterial({ color: 0x20262b, metalness: 0.75, roughness: 0.38 });
-  const gantryBeam = new THREE.Mesh(new THREE.BoxGeometry(15, 0.65, 0.55), gantryMaterial);
+  const gantryBeam = new THREE.Mesh(new THREE.BoxGeometry(TRACK_WIDTH+1.5, 0.65, 0.55), gantryMaterial);
   gantryBeam.position.y = 7.2;
   gantry.add(gantryBeam);
   for (const side of [-1, 1]) {
     const leg = new THREE.Mesh(new THREE.BoxGeometry(0.5, 7.2, 0.5), gantryMaterial);
-    leg.position.set(side * 7.1, 3.6, 0);
+    leg.position.set(side * (HALF_WIDTH+.35), 3.6, 0);
     gantry.add(leg);
   }
   const redLampMaterial = new THREE.MeshStandardMaterial({ color: 0x5c0808, emissive: 0xff0000, emissiveIntensity: 2.8 });

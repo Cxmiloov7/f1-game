@@ -647,7 +647,7 @@ function fitDriver(cockpit,wheel,team){
     for(const {s,sleeve,wrist,elbow} of arms){
       sleeve.position.copy(wrist).applyMatrix4(wheel.matrix);
       // El codo se eleva al subir la mano y acompaña el giro hacia dentro.
-      elbow.y=.86+.11*s*steer;
+      elbow.y=.72+.055*s*steer;
       elbow.x=s*(.278-.055*steer*steer);
       direction.subVectors(elbow,sleeve.position);
       sleeve.scale.z=direction.length();
@@ -668,8 +668,25 @@ function playerCar(team,driver=1) {
     const path = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
     parent.add(new THREE.Mesh(new THREE.TubeGeometry(path, 40, r, 10), material));
   };
-  tube(cockpit, [[-.49,1.29,-.66],[-.46,1.46,-.99],[0,1.54,-1.29],[.46,1.46,-.99],[.49,1.29,-.66]], .033, carbon);
-  tube(cockpit, [[-.47,1.04,-.65],[-.41,.913,-1.1],[0,.886,-1.33],[.41,.913,-1.1],[.47,1.04,-.65]], .036, paint);
+  // Halo y casco específicos de la cámara situada sobre la toma de aire.
+  // Todas las piezas comparten el sistema local del volante.
+  tube(cockpit,[[-.334,1.02,-.35],[-.336,1.155,-.60],[-.268,1.21,-.865],
+    [-.149,1.227,-.995],[0,1.232,-1.04],[.149,1.227,-.995],
+    [.268,1.21,-.865],[.336,1.155,-.60],[.334,1.02,-.35]],.038,paint);
+  tube(cockpit,[[0,1.228,-1.045],[0,1.13,-1.19],[0,.908,-1.31]],.019,paint);
+  const helmet=new THREE.Mesh(new THREE.SphereGeometry(1,48,32),paint);
+  helmet.position.set(0,1.095,-.483);
+  helmet.scale.set(.158,.168,.18);
+  cockpit.add(helmet);
+  const stripe=new THREE.MeshStandardMaterial({color:model.userData.configuracion.detalle,roughness:.32});
+  for(const s of [-1,1]){
+    const line=[];
+    for(let j=0;j<=12;j++){
+      const a=j*Math.PI/12;
+      line.push([s*(.056+.03*Math.cos(a)),1.095+.168*Math.sin(a)*.94,-.483+.18*Math.cos(a)*.94]);
+    }
+    tube(cockpit,line,.009,stripe);
+  }
   const wheel = new THREE.Group();
   cockpit.add(wheel);
   cockpit.position.y=-.155;
@@ -797,6 +814,7 @@ export function startRace() {
     document.body.classList.add('touchRace');
     document.querySelector('#touchTools').append(soundButton);
   }
+  document.body.classList.add('onboard');
   adjustFov();
   soundButton.hidden=false;
   startAudio();
@@ -827,6 +845,9 @@ const state = { speed: 0, yaw: 0, steer: 0, turbo: 100 };
 const keys = Object.create(null);
 const speedElement = document.querySelector('#speed');
 const gearElement = document.querySelector('#gear');
+const dashGear=document.querySelector('#dashGear');
+const dashBest=document.querySelector('#dashBest');
+const dashBoost=document.querySelector('#dashBoost');
 const turboBar = document.querySelector('#turboBar');
 
 const touchControls=document.querySelector('#touchControls');
@@ -854,11 +875,12 @@ function clearInput() {
 }
 function adjustFov() {
   const portrait=touchMode.checked && camera.aspect<1;
-  camera.fov=exterior ? (portrait?75:55) : (portrait?90:72);
+  camera.fov=exterior ? (portrait?75:55) : (portrait?85:54);
   camera.updateProjectionMatrix();
 }
 function switchCamera() {
   exterior=!exterior;
+  document.body.classList.toggle('onboard',!exterior);
   orbit=0; elevation=.24; dragging=false;
   car.userData.pilot.visible=exterior;
   car.userData.cockpit.visible=!exterior;
@@ -1264,6 +1286,9 @@ function updateStep(dt, renderFrame) {
   car.userData.steerDriver(state.steer*(1-.42*speedFactor));
   car.userData.display(kmh,selectedGear);
   turboBar.style.width = state.turbo + '%';
+  dashGear.textContent=selectedGear;
+  dashBest.textContent=Number.isFinite(state.best)?formatTime(state.best):'--:--.---';
+  dashBoost.textContent=(turboActive?'DRS ON ':'DRS ')+Math.round(state.turbo)+'%';
   const rank = 1 + rivalesIA.filter(r=>r.meters > state.meters).length;
   const label = state.finished ? 'META' : state.lap ? 'VUELTA '+state.lap+' / '+laps : 'SALIDA';
   const raceLabel=touchMode.checked
@@ -1275,16 +1300,16 @@ function updateStep(dt, renderFrame) {
   followShadows(car.position);
   updateContacts();
 
-  // Cámara onboard: situada delante del piloto, dentro del cockpit,
+  // Cámara onboard: situada sobre el casco, detrás del volante,
   // siguiendo la orientación y la inclinación real del monoplaza.
   if(exterior){
     const distance=6.65*Math.cos(elevation);
     cockpitCameraPosition.set(distance*Math.sin(orbit),.49+6.65*Math.sin(elevation),distance*Math.cos(orbit));
   }
-  else cockpitCameraPosition.set(0,1.09,-.57);
+  else cockpitCameraPosition.set(0,1.43,-.012);
   car.localToWorld(cockpitCameraPosition);
   if(exterior) cockpitLookPosition.set(0,.48,-.27-2.53*Math.max(0,Math.cos(orbit))**6);
-  else cockpitLookPosition.set(0,.095,-42);
+  else cockpitLookPosition.set(0,-11.55,-42);
   car.localToWorld(cockpitLookPosition);
   cockpitCameraUp.set(0, 1, 0).applyQuaternion(car.quaternion).normalize();
   // La cámara queda fijada al cockpit en cada frame. El suavizado en
