@@ -1442,9 +1442,10 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   // Semilla independiente para conservar la vegetación del resto de la vuelta.
   let groveSeed=589;
   const groveRandom=()=>((groveSeed=Math.imul(groveSeed,1664525)+1013904223>>>0)/4294967296);
-  function grove(start,end,side,depths,shape='wide'){
+  function grove(start,end,side,depths,shape='wide',fill=false){
+    const spacing=fill?3.4:5.6;
     for(const [row,depth] of depths.entries()){
-      for(let m=start+row%2*3.4;m<=end;m+=6.5+groveRandom()*1.6){
+      for(let m=start+row%2*(fill?1.9:3.4);m<=end;m+=(fill?3.5:6.5)+groveRandom()*(fill ? .8:1.6)){
         const f=getFrameAtDistance(m/3337);
         const p=f.center.clone().addScaledVector(f.lateral,side*(f.width+depth+groveRandom()*1.3));
         const {x,z}=p;
@@ -1454,7 +1455,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
           pitSamples.some(q=>Math.hypot(x-q.x,z-q.z)<radius+4)||
           stands.some(s=>Math.hypot(x-s.center.x,z-s.center.z)<5.4+radius)||
           lampCandidates.some(q=>Math.hypot(x-q.x,z-q.z)<radius+.8)||
-          trees.some(q=>Math.hypot(x-q.x,z-q.z)<(q.width?5.6:4.5))) continue;
+          trees.some(q=>Math.hypot(x-q.x,z-q.z)<(q.width?spacing:4.5))) continue;
         trees.push({x,z,y:terrainY(x,z),palm:false,width,height:shape==='tall'?2.15:depth>=15&&row%2===1 ? .68+groveRandom()*.28:1.35+groveRandom()*.55});
       }
     }
@@ -1463,6 +1464,11 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   grove(2945,3025,1,[8,15,22,30,38]);
   grove(2868,2915,-1,[6,12,17,21],'compact');
   grove(2875,2886,-1,[5.6,6.7,7.8,9],'tall');
+  // Conservar los árboles originales y cerrar los claros con copas solapadas.
+  grove(2795,2912,-1,[7,11,16,21,24,27,30,33,36],'wide',true);
+  grove(2795,2912,-1,[5.6,9,13,19,23,26,29,32],'compact',true);
+  grove(2945,3025,1,[7,10.5,14,17.5,21,24.5,28,31.5,35,38.5],'wide',true);
+  grove(2945,3025,1,[5.6,9,13,17,22],'compact',true);
   // Grupos de aficionados a pie tras la valla, dejando huecos de paso.
   const pavementFans=[];
   let crowdSeed=1289;
