@@ -269,7 +269,7 @@
         button.textContent = 'CARGANDO MÓNACO…';
         notice.textContent = 'La carrera comenzará en cuanto termine la carga.';
       };
-      import('./main.js?v=grid-2').then(module => {
+      import('./main.js?v=driver-1').then(module => {
         start = module.startRace;
         if (requested) launch();
       }).catch(failed);

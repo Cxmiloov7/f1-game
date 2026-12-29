@@ -569,6 +569,93 @@ view.addEventListener('pointermove',event=>{
   elevation=THREE.MathUtils.clamp(elevation+event.movementY*.006,.08,1.24);
 });
 view.addEventListener('lostpointercapture',()=>{dragging=false;});
+// Guantes solidarios con las empuñaduras. Los antebrazos se orientan
+// entre cada muñeca móvil y el codo del piloto, en coordenadas del cockpit.
+function fitDriver(cockpit,wheel,team){
+  const fabric=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.82});
+  const black=0x171a21,grip=0x323743,white=0xf2f3ef;
+  const arms=[];
+  const axis=new THREE.Vector3(0,0,1);
+  const direction=new THREE.Vector3();
+  for(const s of [-1,1]){
+    // Combinar las piezas de cada guante en una sola malla.
+    const positions=[],normals=[],colors=[],indices=[];
+    const color=new THREE.Color();
+    function pad(x,y,z,rx,ry,rz,tint,roll=0,pitch=0){
+      const geo=new THREE.SphereGeometry(1,16,10);
+      geo.scale(rx,ry,rz);
+      geo.rotateX(pitch);
+      geo.rotateZ(s*roll);
+      geo.translate(s*x,y,z);
+      const start=positions.length/3;
+      positions.push(...geo.attributes.position.array);
+      normals.push(...geo.attributes.normal.array);
+      color.setHex(tint);
+      for(let i=0;i<geo.attributes.position.count;i++) colors.push(color.r,color.g,color.b);
+      for(const index of geo.index.array) indices.push(index+start);
+    }
+    // Palma, dedos curvados por detrás del aro y refuerzos de nudillos.
+    pad(.182,0,.019,.047,.061,.045,black);
+    pad(.191,-.012,.043,.041,.051,.032,team.principal,.18);
+    for(let i=0;i<4;i++){
+      const y=.043-i*.025, reach=1-i*.045;
+      pad(.172,y,-.023,.044*reach,.014,.019,grip);
+      pad(.207,y,.003,.019,.014,.037,black,0,-.18);
+      pad(.208,y,.025,.017,.012,.025,team.principal,0,-.31);
+      pad(.209,y,.042,.012,.009,.009,grip);
+    }
+    // Pulgar sobre la cara frontal, con la pantalla libre.
+    pad(.158,.018,.042,.039,.022,.021,black,-.48);
+    pad(.145,.028,.051,.024,.016,.014,team.principal,-.4);
+    pad(.13,.036,.048,.012,.014,.014,grip);
+    pad(.185,-.006,.073,.024,.004,.002,white,.52);
+    pad(.185,-.016,.074,.02,.003,.002,team.detalle,.52);
+    const gloveGeo=new THREE.BufferGeometry();
+    for(const [key,array] of [['position',positions],['normal',normals],['color',colors]]){
+      gloveGeo.setAttribute(key,new THREE.Float32BufferAttribute(array,3));
+    }
+    gloveGeo.setIndex(indices);
+    const glove=new THREE.Mesh(gloveGeo,fabric);
+    glove.name=s<0?'Guante_izquierdo':'Guante_derecho';
+    wheel.add(glove);
+
+    // Manga cónica con puño, costuras y bandas de la escudería.
+    const profile=[[0,.034,black],[.045,.043,black],[.065,.044,white],
+      [.08,.044,black],[.15,.048,black],[.165,.049,team.detalle],
+      [.182,.05,team.principal],[.25,.051,team.principal],[.27,.053,white],
+      [.285,.053,team.principal],[.34,.052,team.principal],[.38,.055,team.principal],
+      [.43,.054,team.principal],[.7,.066,team.principal],[1,.075,team.principal]];
+    const sleeveGeo=new THREE.LatheGeometry(profile.map(([z,r])=>new THREE.Vector2(r,z)),24);
+    sleeveGeo.rotateX(Math.PI/2);
+    const bands=[];
+    for(let j=0;j<=24;j++){
+      for(const [,,tint] of profile){
+        color.setHex(tint);
+        bands.push(color.r,color.g,color.b);
+      }
+    }
+    sleeveGeo.setAttribute('color',new THREE.Float32BufferAttribute(bands,3));
+    const sleeve=new THREE.Mesh(sleeveGeo,fabric);
+    sleeve.name=s<0?'Manga_izquierda':'Manga_derecha';
+    cockpit.add(sleeve);
+    arms.push({s,sleeve,wrist:new THREE.Vector3(s*.19,-.022,.042),
+      elbow:new THREE.Vector3(s*.278,.86,-.68)});
+  }
+  return steer=>{
+    wheel.rotation.z=steer*.88;
+    wheel.updateMatrix();
+    for(const {s,sleeve,wrist,elbow} of arms){
+      sleeve.position.copy(wrist).applyMatrix4(wheel.matrix);
+      // El codo se eleva al subir la mano y acompaña el giro hacia dentro.
+      elbow.y=.86+.11*s*steer;
+      elbow.x=s*(.278-.055*steer*steer);
+      direction.subVectors(elbow,sleeve.position);
+      sleeve.scale.z=direction.length();
+      sleeve.quaternion.setFromUnitVectors(axis,direction.normalize());
+    }
+  };
+}
+
 function playerCar(team,driver=1) {
   const model = crearAutoF1(team,driver);
   const cockpit = new THREE.Group();
@@ -587,7 +674,11 @@ function playerCar(team,driver=1) {
   cockpit.add(wheel);
   cockpit.position.y=-.155;
   model.userData.steering = wheel;
-  wheel.position.set(0,1.015,-1.10);
+  wheel.position.set(0,1.065,-1.10);
+  wheel.scale.setScalar(.90);
+  wheel.rotation.x=-.34;
+  model.userData.steerDriver=fitDriver(cockpit,wheel,model.userData.configuracion);
+  model.userData.steerDriver(0);
   const plate = new THREE.Mesh(new THREE.BoxGeometry(.308,.132,.045),carbon);
   wheel.add(plate);
   for (const side of [-1,1]) {
@@ -1043,6 +1134,7 @@ function updateStep(dt, renderFrame) {
   if (menu.style.display !== 'none' || state.finished) dt=0;
   const forward = keys.w || keys.arrowup || held.has('w');
   if(dt && (forward || held.has('s'))) state.running=true;
+  const steeringDt=dt;
   if(!state.running) dt=0;
   monacoTrack.redLampMaterial.emissiveIntensity = state.running ? 0 : 2.8;
   const backward = keys.s || keys.arrowdown || held.has('s');
@@ -1083,7 +1175,7 @@ function updateStep(dt, renderFrame) {
 
   // Dirección progresiva: más ángulo a baja velocidad y menos a alta velocidad.
   const targetSteer = left === right ? 0 : (left ? 1 : -1);
-  state.steer = THREE.MathUtils.damp(state.steer, targetSteer, 10, dt);
+  state.steer = THREE.MathUtils.damp(state.steer, targetSteer, 10, steeringDt);
   const speedFactor = THREE.MathUtils.clamp(Math.abs(state.speed) / maxSpeed, 0, 1);
   const maxFrontWheelAngle = Math.min(0.55, Math.atan(3.55 * (23 + 0.004 * state.speed ** 2) / Math.max(1, state.speed ** 2)));
   const frontWheelAngle = state.steer * maxFrontWheelAngle;
@@ -1169,7 +1261,7 @@ function updateStep(dt, renderFrame) {
     });
   }
   gearElement.textContent = 'MARCHA ' + selectedGear + (turboActive ? ' · DRS' : '');
-  car.userData.steering.rotation.z = state.steer * 1.4;
+  car.userData.steerDriver(state.steer*(1-.42*speedFactor));
   car.userData.display(kmh,selectedGear);
   turboBar.style.width = state.turbo + '%';
   const rank = 1 + rivalesIA.filter(r=>r.meters > state.meters).length;
@@ -1189,7 +1281,7 @@ function updateStep(dt, renderFrame) {
     const distance=6.65*Math.cos(elevation);
     cockpitCameraPosition.set(distance*Math.sin(orbit),.49+6.65*Math.sin(elevation),distance*Math.cos(orbit));
   }
-  else cockpitCameraPosition.set(0,1.09,-.64);
+  else cockpitCameraPosition.set(0,1.09,-.57);
   car.localToWorld(cockpitCameraPosition);
   if(exterior) cockpitLookPosition.set(0,.48,-.27-2.53*Math.max(0,Math.cos(orbit))**6);
   else cockpitLookPosition.set(0,.095,-42);
