@@ -1,3 +1,4 @@
+import { surface } from './pbr.js';
 import * as THREE from 'three';
 
 import {route,coast,piers,berths,pool,pitLane,footprints} from './monacoGeo.js';
@@ -84,7 +85,10 @@ export function createMonacoTrack(scene) {
   };
   const image = ctx.createImageData(canvas.width, canvas.height);
   for (let i = 0; i < image.data.length; i += 4) {
-    const grain = (random() - 0.5) * 18;
+    const u=(i/4%canvas.width)/canvas.width, v=Math.floor(i/4/canvas.width)/canvas.height;
+    const lane=Math.abs(u-.5+.01*Math.sin(v*Math.PI*2));
+    const rubber=Math.exp(-(((lane-.16)/.06)**2));
+    const grain=(random()-.5)*22-7*rubber+2*Math.sin(u*81+Math.sin(v*Math.PI*2));
     image.data[i] = 48 + grain;
     image.data[i + 1] = 50 + grain;
     image.data[i + 2] = 53 + grain;
@@ -94,61 +98,6 @@ export function createMonacoTrack(scene) {
   ctx.fillStyle = '#f4f2ec';
   ctx.fillRect(4, 0, 7, canvas.height);
   ctx.fillRect(canvas.width - 11, 0, 7, canvas.height);
-
-  // Detail maps del asfalto: grano fino en normales y variación de rugosidad.
-  const detailCanvas = document.createElement('canvas');
-  detailCanvas.width = detailCanvas.height = 256;
-  const detailCtx = detailCanvas.getContext('2d');
-  const detailImage = detailCtx.createImageData(256, 256);
-  let detailSeed = 58421;
-  const detailRandom = () => {
-    detailSeed = (detailSeed * 1664525 + 1013904223) >>> 0;
-    return detailSeed / 4294967296;
-  };
-  for (let i = 0; i < detailImage.data.length; i += 4) {
-    const grain = Math.floor(detailRandom() * 34);
-    detailImage.data[i] = detailImage.data[i + 1] = detailImage.data[i + 2] = 105 + grain;
-    detailImage.data[i + 3] = 255;
-  }
-  detailCtx.putImageData(detailImage, 0, 0);
-  const asphaltDetailSource = detailCtx.getImageData(0, 0, 256, 256).data;
-  const asphaltNormalCanvas = document.createElement('canvas');
-  asphaltNormalCanvas.width = asphaltNormalCanvas.height = 256;
-  const asphaltNormalCtx = asphaltNormalCanvas.getContext('2d');
-  const asphaltNormal = asphaltNormalCtx.createImageData(256, 256);
-  const asphaltRoughCanvas = document.createElement('canvas');
-  asphaltRoughCanvas.width = asphaltRoughCanvas.height = 256;
-  const asphaltRoughCtx = asphaltRoughCanvas.getContext('2d');
-  const asphaltRough = asphaltRoughCtx.createImageData(256, 256);
-  for (let y = 0; y < 256; y++) {
-    for (let x = 0; x < 256; x++) {
-      const i = (y * 256 + x) * 4;
-      const left = asphaltDetailSource[(y * 256 + Math.max(0, x - 1)) * 4] / 255;
-      const right = asphaltDetailSource[(y * 256 + Math.min(255, x + 1)) * 4] / 255;
-      const up = asphaltDetailSource[(Math.max(0, y - 1) * 256 + x) * 4] / 255;
-      const down = asphaltDetailSource[(Math.min(255, y + 1) * 256 + x) * 4] / 255;
-      const nx = (left - right) * 1.8;
-      const ny = (up - down) * 1.8;
-      const len = Math.hypot(nx, ny, 1);
-      asphaltNormal.data[i] = (nx / len * 0.5 + 0.5) * 255;
-      asphaltNormal.data[i + 1] = (ny / len * 0.5 + 0.5) * 255;
-      asphaltNormal.data[i + 2] = (1 / len * 0.5 + 0.5) * 255;
-      asphaltNormal.data[i + 3] = 255;
-      const rough = 190 + Math.floor(detailRandom() * 55);
-      asphaltRough.data[i] = asphaltRough.data[i + 1] = asphaltRough.data[i + 2] = rough;
-      asphaltRough.data[i + 3] = 255;
-    }
-  }
-  asphaltNormalCtx.putImageData(asphaltNormal, 0, 0);
-  asphaltRoughCtx.putImageData(asphaltRough, 0, 0);
-  const asphaltNormalMap = new THREE.CanvasTexture(asphaltNormalCanvas);
-  const asphaltRoughnessMap = new THREE.CanvasTexture(asphaltRoughCanvas);
-  for (const texture of [asphaltNormalMap, asphaltRoughnessMap]) {
-    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-    texture.repeat.set(2, 18);
-    texture.colorSpace = THREE.NoColorSpace;
-    texture.anisotropy = 8;
-  }
 
   const asphaltTexture = new THREE.CanvasTexture(canvas);
   asphaltTexture.colorSpace = THREE.SRGBColorSpace;
@@ -180,7 +129,7 @@ export function createMonacoTrack(scene) {
   const road = new THREE.Mesh(
     roadGeometry,
     new THREE.MeshPhysicalMaterial({
-      map: asphaltTexture, normalMap: asphaltNormalMap, normalScale: new THREE.Vector2(0.12, 0.12), roughnessMap: asphaltRoughnessMap, roughness: 0.91, metalness: 0.015,
+      map: asphaltTexture, ...surface('asphalt'), normalScale:new THREE.Vector2(.65,.65),
       clearcoat: 0.025, clearcoatRoughness: 0.82,
       envMapIntensity: 0.55, side: THREE.DoubleSide
     })
@@ -193,7 +142,7 @@ export function createMonacoTrack(scene) {
   // Pianos: instancias alternadas rojo/blanco en las zonas de mayor curvatura.
   const CURB_SAMPLES = 1800;
   const curbGeometry = new THREE.BoxGeometry(0.8, 0.16, 1.8);
-  const curbMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84 });
+  const curbMaterial = new THREE.MeshStandardMaterial({ ...surface('curb') });
   const curbs = new THREE.InstancedMesh(curbGeometry, curbMaterial, CURB_SAMPLES * 2);
   curbs.name = 'Monaco_GeoJSON_Curbs';
   const dummy = new THREE.Object3D();
@@ -229,7 +178,7 @@ export function createMonacoTrack(scene) {
   posts.name = 'Monaco_GeoJSON_Guardrail_Posts';
 
   const beamGeometry = new THREE.BoxGeometry(0.14, 0.62, RAIL_STEP + 0.21);
-  const beamMaterial = new THREE.MeshStandardMaterial({ color: 0xaab3b8, metalness: 0.86, roughness: 0.3 });
+  const beamMaterial = new THREE.MeshStandardMaterial({ color: 0xc7ced1, ...surface('steel') });
   const beams = new THREE.InstancedMesh(beamGeometry, beamMaterial, railCount * 2);
   beams.name = 'Monaco_GeoJSON_Guardrail_Beams';
 
@@ -438,37 +387,14 @@ export function createMonacoTrack(scene) {
   terrainPositions.needsUpdate = true;
   terrainGeometry.computeVertexNormals();
 
-  const concreteCanvas = document.createElement('canvas');
-  concreteCanvas.width = 512;
-  concreteCanvas.height = 512;
-  const concreteCtx = concreteCanvas.getContext('2d');
-  concreteCtx.fillStyle = '#aaa69c';
-  concreteCtx.fillRect(0, 0, 512, 512);
-  let concreteSeed = 7719;
-  const concreteRandom = () => {
-    concreteSeed = (concreteSeed * 1664525 + 1013904223) >>> 0;
-    return concreteSeed / 4294967296;
-  };
-  for (let i = 0; i < 18000; i++) {
-    const shade = Math.floor(105 + concreteRandom() * 75);
-    concreteCtx.fillStyle = 'rgba(' + shade + ',' + shade + ',' + (shade - 5) + ',0.16)';
-    concreteCtx.fillRect(concreteRandom() * 512, concreteRandom() * 512, 1 + concreteRandom() * 3, 1 + concreteRandom() * 3);
+  const pavement=surface('concrete');
+  const terrainUV=terrainGeometry.attributes.uv;
+  for(let i=0;i<terrainUV.count;i++){
+    terrainUV.setXY(i,terrainUV.getX(i)*terrainWidth/8,terrainUV.getY(i)*terrainDepth/8);
   }
-  concreteCtx.strokeStyle = 'rgba(65,65,60,0.18)';
-  concreteCtx.lineWidth = 2;
-  for (let i = 0; i <= 512; i += 128) {
-    concreteCtx.beginPath(); concreteCtx.moveTo(i, 0); concreteCtx.lineTo(i, 512); concreteCtx.stroke();
-    concreteCtx.beginPath(); concreteCtx.moveTo(0, i); concreteCtx.lineTo(512, i); concreteCtx.stroke();
-  }
-  const concreteTexture = new THREE.CanvasTexture(concreteCanvas);
-  concreteTexture.colorSpace = THREE.SRGBColorSpace;
-  concreteTexture.wrapS = concreteTexture.wrapT = THREE.RepeatWrapping;
-  concreteTexture.repeat.set(7, 9);
-  concreteTexture.anisotropy = 4;
-
   const terrain = new THREE.Mesh(
     terrainGeometry,
-    new THREE.MeshStandardMaterial({ map: concreteTexture, color: 0xd4d0c6, roughness: 0.96 })
+    new THREE.MeshStandardMaterial({ ...pavement, color: 0xaca9a2 })
   );
   terrain.name = 'Monaco_Relief_City_Terrain';
   terrain.position.set(terrainCenterX, 0, terrainCenterZ);
@@ -570,11 +496,16 @@ export function createMonacoTrack(scene) {
       districts.get(key).push(a.x+dx*x+nx*z,y,a.y+dz*x+nz*z,w,h,d,yaw,tilt,color);
     }
     // Los paños de vidrio y los muros comparten geometría por barrio.
-    function panel(x,y,w,h,offset,color){
+    function panel(x,y,w,h,offset,color,glass=false){
       const x0=a.x+dx*x+nx*offset,z0=a.y+dz*x+nz*offset;
       const x1=x0+dx*w,z1=z0+dz*w;
-      batch.v.push(x0,y,z0,x1,y,z1,x1,y+h,z1,x1,y+h,z1,x0,y+h,z0,x0,y,z0);
-      for(let k=0;k<6;k++) batch.colors.push(color.r,color.g,color.b);
+      const target=glass?batch.glass:batch;
+      if(!glass){
+        const u=x/3,v=y/3,right=u+w/3,topUV=v+h/3;
+        batch.uv.push(u,v,right,v,right,topUV,right,topUV,u,topUV,u,v);
+      }
+      target.v.push(x0,y,z0,x1,y,z1,x1,y+h,z1,x1,y+h,z1,x0,y+h,z0,x0,y,z0);
+      for(let k=0;k<6;k++) target.colors.push(color.r,color.g,color.b);
     }
     panel(0,bottom,length,top-bottom,0,tint);
     if(length<1.65) return;
@@ -611,7 +542,7 @@ export function createMonacoTrack(scene) {
         const h=rise*.81-sill;
         if(h<.35) continue;
         panel(x-w/2-.075,y+sill-.07,w+.15,h+.15,.035,frameColor);
-        panel(x-w/2,y+sill,w,h,.065,glazing[seed%glazing.length]);
+        panel(x-w/2,y+sill,w,h,.065,glazing[seed%glazing.length],true);
         if(!street) continue;
         box(x,y+sill+h/2,.107,.067,h,.095,stone,true);
         box(x,y+sill+h+.14,.12,w+.34,.16,.28,stone,true);
@@ -657,13 +588,15 @@ export function createMonacoTrack(scene) {
   const blocks = new Map();
   const occluderBoxes = [];
   const palette = [0xfffcf6,0xfae3ce,0xecc4b2,0xffefda,0xf5f5f3];
-  const walls = new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide});
+  const walls = new THREE.MeshStandardMaterial({...surface('plaster'),vertexColors:true,side:THREE.DoubleSide});
+  const glassMaterial=new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,
+    roughness:.17,metalness:0,envMapIntensity:1.4});
   const roofs = new THREE.MeshStandardMaterial({color:0xb49982,side:THREE.DoubleSide});
   for (const [id,[height,ring,inside]] of footprints.entries()) {
     const pts = outline(ring);
     const center = new THREE.Box2().setFromPoints(pts).getCenter(new THREE.Vector2());
     const key = Math.floor(center.x/95) + '_' + Math.floor(center.y/95);
-    if (!blocks.has(key)) blocks.set(key,{v:[],colors:[],roof:[]});
+    if (!blocks.has(key)) blocks.set(key,{v:[],colors:[],uv:[],roof:[],glass:{v:[],colors:[]}});
     const batch = blocks.get(key);
     const base = nearestEnvironmentSample(center.x,center.y).sample.center.y;
     const top = base + (height || 14 + (id*7)%19);
@@ -684,11 +617,22 @@ export function createMonacoTrack(scene) {
     }
   }
   for(const [key,b] of blocks){
+    if(b.glass.v.length){
+      const panes=new THREE.BufferGeometry();
+      panes.setAttribute('position',new THREE.Float32BufferAttribute(b.glass.v,3));
+      panes.setAttribute('color',new THREE.Float32BufferAttribute(b.glass.colors,3));
+      panes.computeVertexNormals();
+      const windows=new THREE.Mesh(panes,glassMaterial);
+      windows.name='Vitrage_'+key;
+      windows.receiveShadow=true;
+      group.add(windows);
+    }
     for(const isRoof of [false,true]){
       const geo=new THREE.BufferGeometry();
       geo.setAttribute('position',new THREE.Float32BufferAttribute(isRoof?b.roof:b.v,3));
       if(!isRoof){
         geo.setAttribute('color',new THREE.Float32BufferAttribute(b.colors,3));
+        geo.setAttribute('uv',new THREE.Float32BufferAttribute(b.uv,2));
       }
       geo.computeVertexNormals();
       const mesh=new THREE.Mesh(geo,isRoof?roofs:walls);
@@ -741,7 +685,7 @@ export function createMonacoTrack(scene) {
   {
     const casino = new THREE.Group();
     casino.name = 'Monaco_Casino_Belle_Epoque';
-    const cream = new THREE.MeshStandardMaterial({ color: 0xe8d5ad, roughness: 0.78 });
+    const cream = new THREE.MeshStandardMaterial({ color: 0xe8d5ad, ...surface('plaster') });
     const gold = new THREE.MeshStandardMaterial({ color: 0xb58a4a, metalness: 0.45, roughness: 0.42 });
     const green = new THREE.MeshStandardMaterial({ color: 0x326d5a, roughness: 0.62 });
     const mainHall = new THREE.Mesh(new THREE.BoxGeometry(46, 17, 25), cream);
@@ -1127,8 +1071,8 @@ export function createMonacoTrack(scene) {
   const tunnelEnd = 1886 / 3337;
   const tunnelLength = curve.getLength() * (tunnelEnd - tunnelStart);
   const tunnelSteps = Math.ceil(tunnelLength / 5.5);
-  const tunnelWallMaterial = new THREE.MeshStandardMaterial({ color: 0x34383b, roughness: 0.92 });
-  const tunnelRoofMaterial = new THREE.MeshStandardMaterial({ color: 0x252a2e, roughness: 0.96 });
+  const tunnelWallMaterial = new THREE.MeshStandardMaterial({ color: 0x484d55, ...pavement });
+  const tunnelRoofMaterial = new THREE.MeshStandardMaterial({ color: 0x34383e, ...pavement });
   const tunnelWalls = new THREE.InstancedMesh(new THREE.BoxGeometry(0.9, 6.5, 5.8), tunnelWallMaterial, tunnelSteps * 2);
   const tunnelRoof = new THREE.InstancedMesh(new THREE.BoxGeometry(TRACK_WIDTH + 3.5, 0.9, 5.8), tunnelRoofMaterial, tunnelSteps);
   const tunnelSeaColumns = new THREE.InstancedMesh(new THREE.BoxGeometry(0.9, 6.5, 0.9), tunnelWallMaterial, Math.max(1, Math.ceil(tunnelLength / 12)));
