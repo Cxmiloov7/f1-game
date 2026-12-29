@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://cxmiloov7.github.io/f1-game/sitemap.xml
