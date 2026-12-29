@@ -1044,28 +1044,9 @@ export function createMonacoTrack(scene) {
   }
   group.add(scatterShrubs, scatterRocks, scatterTreeTrunks, scatterTreeCrowns);
 
-  // Montañas de fondo: silueta suave alrededor del perímetro del terreno.
-  const ridgeMaterial = new THREE.MeshStandardMaterial({ color: 0x718b83, roughness: 1 });
-  const ridgeGeometry = new THREE.DodecahedronGeometry(0.86, 1);
-  const ridges = new THREE.InstancedMesh(ridgeGeometry, ridgeMaterial, 24);
-  const ridgeDummy = new THREE.Object3D();
-  for (let i = 0; i < 24; i++) {
-    const angle = Math.PI * (0.77 + 1.02*i / 24);
-    const radiusX = terrainWidth * 0.65;
-    const radiusZ = terrainDepth * 0.62;
-    const x = terrainCenterX + Math.cos(angle) * radiusX;
-    const z = terrainCenterZ + Math.sin(angle) * radiusZ;
-    const h = 65 + (i % 5) * 13;
-    ridgeDummy.position.set(x, h / 2 - 2, z);
-    ridgeDummy.scale.set(105 + (i % 3) * 18, h*.76, 95 + (i % 4) * 12);
-    ridgeDummy.rotation.y = angle;
-    ridgeDummy.updateMatrix();
-    ridges.setMatrixAt(i, ridgeDummy.matrix);
-  }
-  ridges.instanceMatrix.needsUpdate = true;
-  group.add(ridges);
-
-
+  // Cordillera continua detrás de la ciudad. La misma malla sirve de suelo
+  // para la vegetación, incluso en los límites entre sectores.
+  addMountainForest(group,terrainCenterX,terrainCenterZ,terrainWidth*.65,terrainDepth*.62);
   // TÚNEL: estructura continua siguiendo exactamente la curva entre Portier y el puerto.
   const tunnelStart = 1519 / 3337;
   const tunnelEnd = 1886 / 3337;
@@ -1245,7 +1226,7 @@ function partitionCircuit(root, road, terrain) {
 
   for (const source of [...root.children]) {
     const cells = new Map();
-    if(source.userData.maxDistance) continue;
+    if(source.userData.maxDistance || source.userData.landscape) continue;
     const indexed = source === road || source === terrain;
     if (indexed) {
       const { index, attributes } = source.geometry;
@@ -1350,7 +1331,7 @@ function createOcclusionTest(root,occluderBoxes) {
     const local = geometry.boundingBox;
     const bounds = new THREE.Box3();
     const parts = [];
-    if(mesh.isInstancedMesh && mesh.userData.maxDistance && mesh.boundingBox){
+    if(mesh.isInstancedMesh && (mesh.userData.maxDistance || mesh.userData.landscape) && mesh.boundingBox){
       bounds.copy(mesh.boundingBox).applyMatrix4(mesh.matrixWorld);
     } else if (mesh.isInstancedMesh) {
       for (let i = 0; i < mesh.count; i++) {
@@ -1408,10 +1389,14 @@ function createOcclusionTest(root,occluderBoxes) {
   function hiddenPart(part) {
     return !view.intersectsBox(part) || covered(part);
   }
+  const cityFar=new THREE.Plane(),edgeCenter=new THREE.Vector3();
   const byDistance = (a,b) => a.distance - b.distance;
   return function updateOcclusion(camera, sun) {
     camera.updateWorldMatrix(true, false);
     eye.setFromMatrixPosition(camera.matrixWorld);
+    // Plano lejano original de la ciudad, independiente del fondo montañoso.
+    cityFar.normal.setFromMatrixColumn(camera.matrixWorld,2).normalize();
+    cityFar.constant=500-cityFar.normal.dot(eye);
     view.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     // Preservar también los objetos que proyectan sombras fuera de la vista.
     if (sun?.castShadow) {
@@ -1436,7 +1421,8 @@ function createOcclusionTest(root,occluderBoxes) {
     active.length = Math.min(32, active.length);
     for (const block of active) buildVolume(block);
     for (const {mesh, bounds, parts} of targets) {
-      mesh.visible = !mesh.userData.maxDistance || bounds.distanceToPoint(eye)<mesh.userData.maxDistance;
+      mesh.visible = (!mesh.userData.maxDistance || bounds.distanceToPoint(eye)<mesh.userData.maxDistance)
+        && (mesh.userData.landscape || cityFar.distanceToPoint(bounds.getCenter(edgeCenter))>=0 || bounds.intersectsPlane(cityFar));
       if(!mesh.visible) continue;
       if (!view.intersectsBox(bounds) || !active.length) continue;
       if (mesh.castShadow && sun?.castShadow && sun.shadow.getFrustum().intersectsBox(bounds)) continue;
@@ -1713,5 +1699,101 @@ function addGrandstands(root,stands){
     steps.count=n;
     stand.add(steps,crowd);
     root.add(stand);
+  }
+}
+
+// Pinos de copa ancha, cipreses y matorral en el arco terrestre de Mónaco.
+function addMountainForest(root,cx,cz,rx,rz){
+  let seed=45917;
+  const rand=()=> (seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
+  const smooth=THREE.MathUtils.smoothstep;
+  const columns=384, rows=48, stride=rows+1;
+  const points=[],colors=[],indices=[],density=[];
+  const rock=new THREE.Color(0xb8af9d), scrub=new THREE.Color(0x84864d);
+  const pine=new THREE.Color(0x365b37), tone=new THREE.Color();
+  for(let i=0;i<=columns;i++){
+    const u=i/columns,angle=Math.PI*(.77+.98*u);
+    const taper=smooth(Math.min(u,1-u),0,.07);
+    const crest=147+29*Math.sin(24*u)+18*Math.sin(61*u)+10*Math.sin(147*u);
+    for(let j=0;j<=rows;j++){
+      const v=j/rows, radius=(v-.45)*315;
+      const x=cx+(rx+radius)*Math.cos(angle),z=cz+(rz+radius)*Math.sin(angle);
+      const ridge=.55+.06*Math.sin(31*u)+.025*Math.cos(95*u);
+      const profile=v<ridge?smooth(v,0,ridge):1-smooth(v,ridge,1);
+      const rough=Math.sin(x*.108+z*.045)*4+Math.sin(z*.217-x*.063)*2+(rand()-.5)*4;
+      const y=-7+taper*profile*(crest+rough);
+      const patch=.52+.25*Math.sin(x*.037+Math.cos(z*.079))+.22*Math.cos(z*.052+x*.023)+.16*Math.sin(x*.17-z*.12);
+      const cover=smooth(patch,.13,.78);
+      points.push(new THREE.Vector3(x,y,z));
+      density.push(cover);
+      tone.copy(rock).lerp(scrub,smooth(patch,.02,.4)).lerp(pine,cover)
+        .multiplyScalar(.72+rand()*.42);
+      colors.push(tone.r,tone.g,tone.b);
+      if(i && j){
+        const k=i*stride+j;
+        indices.push(k-stride-1,k-1,k,k-stride-1,k,k-stride);
+      }
+    }
+  }
+  const slope=new THREE.BufferGeometry().setFromPoints(points);
+  slope.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  slope.setIndex(indices);
+  slope.computeVertexNormals();
+  const hills=new THREE.Mesh(slope,new THREE.MeshLambertMaterial({vertexColors:true}));
+  hills.name='Alpes_Maritimes';
+  hills.userData.landscape=true;
+  root.add(hills);
+
+  // Una sola geometría para tronco y copa. El sombreado inferior da volumen
+  // sin añadir miles de árboles al mapa de sombras.
+  const canopy=new THREE.IcosahedronGeometry(1,0).translate(0,1.18,0);
+  const stem=new THREE.CylinderGeometry(.055,.09,.85,4,1,true).translate(0,.31,0).toNonIndexed();
+  const tree=new THREE.BufferGeometry(),vertices=[],shades=[];
+  for(const part of [canopy,stem]){
+    const p=part.attributes.position;
+    for(let i=0;i<p.count;i++){
+      vertices.push(p.getX(i),p.getY(i),p.getZ(i));
+      const light=.38+p.getY(i)*.35;
+      if(part===stem) shades.push(.48,.23,.12);
+      else shades.push(light,light,light);
+    }
+  }
+  tree.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  tree.setAttribute('color',new THREE.Float32BufferAttribute(shades,3));
+  tree.computeVertexNormals();
+  const leaves=new THREE.MeshLambertMaterial({vertexColors:true});
+  const pose=new THREE.Object3D(), p=new THREE.Vector3();
+  const edge=new THREE.Vector3(),normal=new THREE.Vector3();
+  const groups=new Map();
+  for(let k=0;k<indices.length;k+=3){
+    const a=indices[k],b=indices[k+1],c=indices[k+2];
+    if(points[a].y<31 || a%stride>rows*.68) continue;
+    normal.subVectors(points[b],points[a]).cross(edge.subVectors(points[c],points[a])).normalize();
+    const cover=(density[a]+density[b]+density[c])/3;
+    const chance=(.12+.86*cover)*smooth(normal.y,.32,.73);
+    if(rand()>chance) continue;
+    // Muestreo baricéntrico sobre el triángulo real, no sobre su caja.
+    const s=Math.sqrt(rand()),t=rand();
+    p.copy(points[a]).multiplyScalar(1-s).addScaledVector(points[b],s*(1-t)).addScaledVector(points[c],s*t);
+    const type=rand(),size=.76+.55*rand();
+    const width=(type<.16?1.65:type<.45?3.1:4.15)*size;
+    const height=(type<.16?6.9:type<.45?1.9:4.2)*size;
+    pose.position.copy(p);
+    pose.rotation.set(0,rand()*Math.PI*2,0);
+    pose.scale.set(width,height,width*(.85+.28*rand()));
+    pose.updateMatrix();
+    tone.setHex(type<.16?0x234631:type<.45?0x768c43:0x406933).multiplyScalar(.68+rand()*.64);
+    const sector=Math.floor(a/stride/32);
+    if(!groups.has(sector)) groups.set(sector,[]);
+    groups.get(sector).push({matrix:pose.matrix.clone(),color:tone.clone()});
+  }
+  for(const [id,items] of groups){
+    const trees=new THREE.InstancedMesh(tree,leaves,items.length);
+    trees.name='Foret_Monaco_'+id;
+    trees.userData.landscape=true;
+    items.forEach(({matrix,color},i)=>{trees.setMatrixAt(i,matrix);trees.setColorAt(i,color);});
+    trees.computeBoundingBox();
+    trees.computeBoundingSphere();
+    root.add(trees);
   }
 }
