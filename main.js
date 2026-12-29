@@ -792,7 +792,10 @@ function update(dt) {
   cockpitLookPosition.set(0, 1.30, -42);
   car.localToWorld(cockpitLookPosition);
   cockpitCameraUp.set(0, 1, 0).applyQuaternion(car.quaternion).normalize();
-  camera.position.lerp(cockpitCameraPosition, 1 - Math.exp(-14 * dt));
+  // La cámara queda fijada al cockpit en cada frame. El suavizado en
+  // coordenadas del mundo hacía que, al acelerar, se quedara detrás del
+  // monoplaza y terminara atravesando la carrocería.
+  camera.position.copy(cockpitCameraPosition);
   camera.up.copy(cockpitCameraUp);
   cloudLayer.position.x = camera.position.x;
   cloudLayer.position.z = camera.position.z;
