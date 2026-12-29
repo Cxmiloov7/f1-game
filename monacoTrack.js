@@ -462,11 +462,11 @@ export function createMonacoTrack(scene) {
     const deck=center.clone().addScaledVector(new THREE.Vector3(tangent.z,0,-tangent.x),3.52);
     deck.y=7.03;
     terraces.push({center:deck,yaw:yaw+Math.PI/2,terrace:true});
-    section(center,yaw,0,2.4,8,6,5.95,0xe0e1dc);
+    section(center,yaw,0,2.4,8,6,5.95,0xd8dadc);
     section(center,yaw,-4.1,1.75,.22,3.45,5.5,0x282f38);
-    section(center,yaw,0,5.6,8.2,2.3,5.95,0x345568);
+    section(center,yaw,0,5.6,8.2,2.3,5.95,0x364049);
     section(center,yaw,0,6.88,9.3,.29,6,0xf2f0df);
-    section(center,yaw,0,4.1,8.9,.55,5.98,0xbe1d34);
+    section(center,yaw,0,4.1,8.9,.55,5.98,0x22262a);
   }
   garages.name='Monaco_Pit_Garages';
   garages.count=garageCount; garages.castShadow=true;
@@ -478,7 +478,7 @@ export function createMonacoTrack(scene) {
   const districts=new Map();
   const balconyCube=new THREE.BoxGeometry();
   const trimMaterial=new THREE.MeshLambertMaterial();
-  const rail=0x324351, stone=0xfff9ec;
+  const rail=0x191d22, stone=0xf0f0ed, silver=0xaaaeb2;
   function facade(a,b,sign,base,top,bottom,id,j,batch,tint){
     const length=a.distanceTo(b);
     if(length<.01) return;
@@ -505,7 +505,10 @@ export function createMonacoTrack(scene) {
         batch.uv.push(u,v,right,v,right,topUV,right,topUV,u,topUV,u,v);
       }
       target.v.push(x0,y,z0,x1,y,z1,x1,y+h,z1,x1,y+h,z1,x0,y+h,z0,x0,y,z0);
-      for(let k=0;k<6;k++) target.colors.push(color.r,color.g,color.b);
+      for(let k=0;k<6;k++){
+        const light=glass ? (k>=2 && k<=4 ? 1.24 : .57) : 1;
+        target.colors.push(color.r*light,color.g*light,color.b*light);
+      }
     }
     panel(0,bottom,length,top-bottom,0,tint);
     if(length<1.65) return;
@@ -513,38 +516,70 @@ export function createMonacoTrack(scene) {
     const rise=(top-base)/floors;
     const bays=Math.max(1,Math.round(length/3.55)),span=length/bays;
     const modern=id%3===0 && length>6;
-    const shutter=[0x406e68,0x526b7a,0x688073,0x806150][id%4];
+    const shutter=[0x303337,0x555b62,0x202327,0x73777c][id%4];
     if(street){
       box(length/2,top-.13,.16,length+.22,.28,.62,stone);
-      box(length/2,top+.24,-.04,length,.5,.18,0xe2d7c4);
-      box(length/2,top-.4,.09,length,.13,.32,0xcfc3af);
+      box(length/2,top+.24,-.04,length,.5,.18,0xc3c6c9);
+      box(length/2,top-.4,.09,length,.13,.32,0x7e8287);
+      // Basamento de piedra, junta de sombra y pilastras de esquina.
+      box(length/2,base+.11,.075,length,.22,.16,rail);
+      box(length/2,base+rise-.25,.13,length,.19,.28,modern?rail:silver);
+      for(const x of [.14,length-.14]){
+        box(x,base+(top-base)/2,.085,.26,top-base,.19,modern?rail:stone);
+        box(x,base+.34,.15,.32,.68,.32,silver,true);
+      }
       // Pérgolas retranqueadas en las azoteas de los bloques modernos.
       if(modern && length>11 && floors>=4){
         const run=Math.min(10,length*.65);
         for(const end of [-1,1]){
           for(const z of [-.42,-2.35]) box(length/2+end*run/2,top+1.22,z,.14,2.44,.14,stone);
         }
-        box(length/2,top+2.46,-1.36,run+.6,.16,2.64,stone);
+        for(const z of [-.42,-2.35]) box(length/2,top+2.37,z,run+.5,.2,.16,rail);
+        for(let k=0;k<=12;k++) box(length/2+run*(k/12-.5),top+2.54,-1.36,.23,.14,2.65,stone);
+        box(length/2,top+.52,-.22,run,.085,.14,rail);
       }
     }
     for(let r=0;r<floors;r++){
       const y=base+r*rise;
       const terrace=street && r>0 && modern;
+      if(street && r>0 && !modern){
+        box(length/2,y-.18,.082,length,.105,.19,stone);
+        box(length/2,y-.28,.054,length,.06,.13,shutter,true);
+      }
       if(terrace){
         box(length/2,y-.09,.67,length-.18,.21,1.4,stone);
-        box(length/2,y+.48,1.29,length-.24,.86,.065,0x688ea1);
+        box(length/2,y+.48,1.29,length-.24,.86,.065,0x727e85);
         box(length/2,y+.94,1.29,length-.2,.065,.09,rail);
       }
       for(let c=0;c<bays;c++){
         const x=(c+.5)*span,seed=id*53+j*7+r*13+c*23;
         const balcony=street && r>0 && !modern && (c+id)%4!==2;
-        const w=span*(modern ? .76 : .49),sill=(r===0||modern||balcony) ? .06 : .69;
+        const lobby=r===0 && street && bays>=2 && c===Math.floor(bays/2);
+        const w=span*(lobby ? .68 : modern ? .76 : .49),sill=(r===0||modern||balcony) ? .06 : .69;
         const h=rise*.81-sill;
         if(h<.35) continue;
         panel(x-w/2-.075,y+sill-.07,w+.15,h+.15,.035,frameColor);
         panel(x-w/2,y+sill,w,h,.065,glazing[seed%glazing.length],true);
         if(!street) continue;
-        box(x,y+sill+h/2,.107,.067,h,.095,stone,true);
+        box(x,y+sill+h/2,.107,.067,h,.095,modern||!r?rail:stone,true);
+        if(!r || (modern && seed%3===0)){
+          box(x,y+sill+h*.77,.109,w,.065,.09,rail,true);
+        }
+        if(lobby){
+          // Portal de dos hojas con tiradores, apliques y marquesina.
+          for(const side of [-1,1]){
+            const jamb=x+side*(w/2+.1);
+            box(jamb,y+h/2,.17,.18,h+.22,.34,rail);
+            box(x+side*.115,y+h*.4,.19,.036,.72,.065,silver,true);
+            box(jamb,y+h*.63,.38,.145,.64,.12,rail,true);
+            box(jamb,y+h*.63,.45,.092,.5,.035,0xffefd4,true);
+          }
+          const depth=near.distance>halfWidthAt(near.sample.u)+1.8?1.32:.39;
+          box(x,y+h+.22,depth/2,w+.56,.19,depth,rail);
+          box(x,y+h+.23,depth,w+.54,.043,.04,silver,true);
+        }else if(modern && r>0 && c%3===1){
+          for(const offset of [-.09,.09]) box(x-w/2+offset,y+rise*.46,.21,.065,rise*.87,.34,rail,true);
+        }
         box(x,y+sill+h+.14,.12,w+.34,.16,.28,stone,true);
         if(!modern && r>0){
           for(const side of [-1,1]){
@@ -561,7 +596,7 @@ export function createMonacoTrack(scene) {
             box(end,y+.93,.51,.065,.07,1,rail);
             box(end,y+.47,1,.065,.94,.065,rail);
             box(end,y+.47,.53,.04,.9,.04,rail,true);
-            box(end-side*.24,y-.26,.26,.17,.38,.55,0xd6c8b3,true);
+            box(end-side*.24,y-.26,.26,.17,.38,.55,0xb9bbbc,true);
           }
           for(let k=1;k<9;k++) box(x+(k/8-0.5)*(width-.11),y+.52,1,.033,.8,.035,rail,true);
         }else if(terrace){
@@ -571,27 +606,28 @@ export function createMonacoTrack(scene) {
         }
         if((balcony||terrace) && seed%5===1){
           const z=terrace?1.42:1.12;
-          box(x,y+.78,z,1.04,.32,.32,0xb96443,true);
+          box(x,y+.78,z,1.04,.32,.32,0x484b4f,true);
           box(x,y+1.02,z,1.15,.27,.41,seed%2?0x447e40:0x37603b,true);
-          for(const side of [-1,1]) box(x+side*.29,y+1.18,z,.24,.14,.23,seed%3?0xe44d68:0xfff8ee,true);
+          for(const side of [-1,1]) box(x+side*.29,y+1.18,z,.24,.14,.23,seed%3?0xe6d3d2:0xfff8ee,true);
         }
-        if((r===0 && id%3!==2 && near.distance>halfWidthAt(near.sample.u)+1.8) || (r>0 && seed%11===0)){
-          const fabric=[0x9e3032,0xe2bd79,0x236459,0x425e8a][id%4];
+        if((r===0 && !lobby && id%3!==2 && near.distance>halfWidthAt(near.sample.u)+1.8) || (r>0 && seed%11===0)){
+          const fabric=[0x22262b,0xe2e2de,0x41454c,0x64696f][id%4];
           box(x,y+rise*.81-.08,.61,span-.18,.085,1.23,fabric,false,.29);
           box(x,y+rise*.81-.33,1.18,span-.18,.18,.075,fabric);
+          box(x,y+rise*.81-.38,1.224,span-.19,.035,.013,id%4===1?rail:stone,true);
         }
       }
     }
   }
-  const glazing=[0x436276,0x627e91,0x385367,0x8b9fad,0x4d6475,0x627887,0x344453].map(v=>new THREE.Color(v));
-  const frameColor=new THREE.Color(0x263845);
+  const glazing=[0x47535f,0x64717b,0x3a414a,0x8b969e,0x505c65,0x73808a,0x343c43].map(v=>new THREE.Color(v));
+  const frameColor=new THREE.Color(0x191c20);
   const blocks = new Map();
   const occluderBoxes = [];
-  const palette = [0xfffcf6,0xfae3ce,0xecc4b2,0xffefda,0xf5f5f3];
+  const palette = [0xeaeae7,0xc2c5c8,0xf2f1ed,0x656a70,0xd6d7d6,0xb1b3b6,0xe3e5e6,0x383c42,0xf5f5f3,0x93979b,0xdadbdc];
   const walls = new THREE.MeshStandardMaterial({...surface('plaster'),vertexColors:true,side:THREE.DoubleSide});
   const glassMaterial=new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,
     roughness:.17,metalness:0,envMapIntensity:1.4});
-  const roofs = new THREE.MeshStandardMaterial({color:0xb49982,side:THREE.DoubleSide});
+  const roofs = new THREE.MeshStandardMaterial({color:0x676c72,side:THREE.DoubleSide});
   for (const [id,[height,ring,inside]] of footprints.entries()) {
     const pts = outline(ring);
     const center = new THREE.Box2().setFromPoints(pts).getCenter(new THREE.Vector2());
@@ -601,7 +637,8 @@ export function createMonacoTrack(scene) {
     const base = nearestEnvironmentSample(center.x,center.y).sample.center.y;
     const top = base + (height || 14 + (id*7)%19);
     const bottom = Math.min(base-5,...pts.map(p=>nearestEnvironmentSample(p.x,p.y).sample.center.y-2));
-    const tint = new THREE.Color(palette[id%palette.length]);
+    // Las terrazas corridas proyectan más sombra y reciben una base clara.
+    const tint = new THREE.Color(id%3===0 ? [0xf1f1ee,0xc7cacf,0xdde0e2][(id/3)%3] : palette[id%palette.length]);
     const sign=THREE.ShapeUtils.isClockWise(pts)?-1:1;
     for(let j=0;j<pts.length;j++){
       facade(pts[j],pts[(j+1)%pts.length],sign,base,top,bottom,id,j,batch,tint);
@@ -685,18 +722,59 @@ export function createMonacoTrack(scene) {
   {
     const casino = new THREE.Group();
     casino.name = 'Monaco_Casino_Belle_Epoque';
-    const cream = new THREE.MeshStandardMaterial({ color: 0xe8d5ad, ...surface('plaster') });
-    const gold = new THREE.MeshStandardMaterial({ color: 0xb58a4a, metalness: 0.45, roughness: 0.42 });
-    const green = new THREE.MeshStandardMaterial({ color: 0x326d5a, roughness: 0.62 });
+    const cream = new THREE.MeshStandardMaterial({ color: 0xe5e4df, ...surface('plaster') });
+    const nickel = new THREE.MeshStandardMaterial({ color: 0xa2a5aa, metalness: 0.45, roughness: 0.42 });
+    const slate = new THREE.MeshStandardMaterial({ color: 0x323941, roughness: 0.62 });
     const mainHall = new THREE.Mesh(new THREE.BoxGeometry(46, 17, 25), cream);
     mainHall.position.y = 8.5;
     casino.add(mainHall);
     const upperHall = new THREE.Mesh(new THREE.BoxGeometry(34, 7, 20), cream);
     upperHall.position.set(0, 19, 0);
     casino.add(upperHall);
+    // Ventanales arqueados y molduras en las dos fachadas del casino.
+    const arcade=new THREE.InstancedMesh(balconyCube,trimMaterial,400);
+    const unit=new THREE.Object3D(),tone=new THREE.Color();
+    let count=0;
+    function detail(x,y,z,w,h,d,color,angle=0){
+      unit.position.set(x,y,z); unit.scale.set(w,h,d); unit.rotation.z=angle;
+      unit.updateMatrix();
+      arcade.setMatrixAt(count,unit.matrix);
+      arcade.setColorAt(count++,tone.setHex(color));
+    }
+    const fanlights=new THREE.InstancedMesh(new THREE.CircleGeometry(1.44,18,0,Math.PI),
+      new THREE.MeshStandardMaterial({color:0x37414a,roughness:.22,side:THREE.DoubleSide}),18);
+    let windowIndex=0;
+    for(const side of [-1,1]){
+      for(const y of [1,12.6,16.8]) detail(0,y,side*12.57,46.5,.38,.62,stone);
+      for(let i=-4;i<=4;i++){
+        const x=i*4.4;
+        fanlights.setMatrixAt(windowIndex++,new THREE.Matrix4().makeTranslation(x,9.9,side*12.63));
+        detail(x,6,side*12.55,2.9,7.8,.14,0x37414a);
+        detail(x,6,side*12.66,.12,7.8,.1,silver);
+        detail(x,7.8,side*12.67,2.94,.12,.11,silver);
+        for(let k=0;k<9;k++){
+          const a=Math.PI*(k+.5)/9;
+          detail(x+1.52*Math.cos(a),9.9+1.52*Math.sin(a),side*12.65,.24,.57,.3,stone,a);
+        }
+        detail(x,14.5,side*12.55,1.86,2.4,.16,0x49535b);
+        detail(x,13.25,side*12.66,2.24,.2,.4,silver);
+      }
+    }
+    casino.add(fanlights);
+    for(const side of [-1,1]){
+      for(const y of [1,12.6,16.8]) detail(side*23.05,y,0,.58,.38,25.2,stone);
+      for(let k=-2;k<=2;k++){
+        detail(side*23.04,6.2,k*4.6,.11,8.8,2.65,0x414b55);
+        detail(side*23.12,6.2,k*4.6,.15,8.8,.11,silver);
+        detail(side*23.12,9.2,k*4.6,.14,.11,2.7,silver);
+        detail(side*23.05,14.5,k*4.6,.12,2.4,1.86,0x49535b);
+      }
+    }
+    arcade.count=count;
+    casino.add(arcade);
     const columnGeometry = new THREE.CylinderGeometry(0.65, 0.8, 12, 10);
     for (let i = -4; i <= 4; i++) {
-      const column = new THREE.Mesh(columnGeometry, gold);
+      const column = new THREE.Mesh(columnGeometry, nickel);
       column.position.set(i * 4.4, 6, 13.2);
       casino.add(column);
     }
@@ -704,10 +782,10 @@ export function createMonacoTrack(scene) {
       const drum = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.2, 3.5, 16), cream);
       drum.position.set(domeX, 24, -2);
       casino.add(drum);
-      const dome = new THREE.Mesh(new THREE.SphereGeometry(4.5, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), green);
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(4.5, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), slate);
       dome.position.set(domeX, 25.5, -2);
       casino.add(dome);
-      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.7, 8, 6), gold);
+      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.7, 8, 6), nickel);
       finial.position.set(domeX, 30, -2);
       casino.add(finial);
     }
