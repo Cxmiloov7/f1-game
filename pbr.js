@@ -26,12 +26,31 @@ export function surface(kind){
     };
   }
   const broad=octave(8),grain=octave(64),fine=octave(128);
+  const ripples=kind==='waves'?octave(19):null;
   for(let y=0;y<n;y++) for(let x=0;x<n;x++){
     const i=y*n+x,k=i*4,u=x/n,v=y/n;
     const cloud=broad(u,v),chip=grain(u,v),noise=random();
     const relief=noise*.45+fine(u,v)*.65+chip*.35;
     let h=relief*.25,shade=243+cloud*14+relief*20,rough=.87+relief*.18,metal=0,ao=1;
     switch(kind){
+      case 'sand': {
+        const fineGrain=relief+noise*.22;
+        const wind=Math.sin(2*Math.PI*(v*12+u*3+.44*Math.sin(2*Math.PI*u)+cloud*.65));
+        const fleck=Math.max(0,chip+noise-.52);
+        h=.48*fineGrain+.34*wind+.52*fleck;
+        shade=224+29*cloud+fineGrain*48+wind*9-119*fleck;
+        rough=.94+noise*.095;
+        ao=.955+.036*wind-.28*fleck;
+        break;
+      }
+      case 'waves': {
+        const phase=2*Math.PI;
+        h=.44*Math.sin(phase*(u*3+v*7+.56*cloud))
+          +.21*Math.sin(phase*(u*11-v*5+.43*cloud))
+          +.11*Math.sin(phase*(u*13+v*19+.26*cloud))
+          +1.2*ripples(u,v)+.93*cloud+.2*chip;
+        break;
+      }
       case 'asphalt':
         h=relief*.57+chip*.22;
         rough=.83+cloud*.13+relief*.26;
@@ -163,11 +182,16 @@ export function surface(kind){
     tex.needsUpdate=true;
     return tex;
   }
+  if(kind==='waves'){
+    const maps={normalMap:texture(normal,'normal')};
+    cache.set(kind,maps);
+    return maps;
+  }
   const packed=texture(orm,'ORM');
   const maps={normalMap:texture(normal,'normal'),roughnessMap:packed,roughness:1};
   if(kind!=='asphalt') maps.map=texture(albedo,'albedo');
   if(kind==='steel'||kind==='brushed'){maps.metalnessMap=packed;maps.metalness=1;}
-  if(['concrete','asphalt','steel','limestone'].includes(kind)) maps.aoMap=packed;
+  if(['concrete','asphalt','steel','limestone','sand'].includes(kind)) maps.aoMap=packed;
   cache.set(kind,maps);
   return maps;
 }

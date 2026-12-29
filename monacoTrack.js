@@ -3,7 +3,7 @@ import * as THREE from 'three';
 
 import {route,coast,piers,berths,pool,pitLane,footprints} from './monacoGeo.js';
 
-export function createMonacoTrack(scene) {
+export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,25).normalize()) {
   const group = new THREE.Group();
   group.name = 'Monaco_GeoJSON_Track';
   scene.add(group);
@@ -391,13 +391,40 @@ export function createMonacoTrack(scene) {
 
   const pavement=surface('concrete');
   const terrainUV=terrainGeometry.attributes.uv;
+  const sandTint=[];
+  const dry=new THREE.Color(0xd4bd98),wet=new THREE.Color(0x87745d);
+  const grainTint=new THREE.Color();
   for(let i=0;i<terrainUV.count;i++){
-    terrainUV.setXY(i,terrainUV.getX(i)*terrainWidth/8,terrainUV.getY(i)*terrainDepth/8);
+    const x=terrainPositions.getX(i),z=terrainPositions.getZ(i);
+    const damp=1-THREE.MathUtils.smoothstep(terrainPositions.getY(i)-portWaterHeight,.12,1.28);
+    grainTint.copy(dry).lerp(wet,damp).multiplyScalar(.91+.08*Math.sin(x*.18+z*.29)+.05*Math.cos(z*.49-x*.23));
+    sandTint.push(grainTint.r,grainTint.g,grainTint.b);
+    terrainUV.setXY(i,x/4.2,z/4.2);
   }
+  terrainGeometry.setAttribute('color',new THREE.Float32BufferAttribute(sandTint,3));
   const terrain = new THREE.Mesh(
     terrainGeometry,
-    new THREE.MeshStandardMaterial({ ...pavement, color: 0xaca9a2 })
+    new THREE.MeshStandardMaterial({ ...surface('sand'),vertexColors:true,envMapIntensity:.42,
+      normalScale:new THREE.Vector2(.73,.73) })
   );
+  // Mezclar piedra en los cortes empinados sin otra capa de geometría.
+  terrain.material.onBeforeCompile=shader=>{
+    shader.uniforms.rockMap={value:surface('limestone').map};
+    shader.vertexShader='varying vec3 groundPoint; varying vec3 slopeNormal;\n'+shader.vertexShader
+      .replace('#include <begin_vertex>',`
+        #include <begin_vertex>
+        groundPoint=position;
+        slopeNormal=normal;
+      `);
+    shader.fragmentShader='uniform sampler2D rockMap; varying vec3 groundPoint; varying vec3 slopeNormal;\n'+shader.fragmentShader
+      .replace('#include <color_fragment>',`
+        #include <color_fragment>
+        vec3 incline=abs(normalize(slopeNormal));
+        float cliff=1.-smoothstep(.68,.93,incline.y);
+        vec2 rockUV=vec2(incline.x>incline.z?groundPoint.z:groundPoint.x,groundPoint.y)/6.;
+        diffuseColor.rgb=mix(diffuseColor.rgb,texture2D(rockMap,rockUV).rgb*vec3(.52,.51,.48),cliff);
+      `);
+  };
   terrain.name = 'Monaco_Relief_City_Terrain';
   terrain.position.set(terrainCenterX, 0, terrainCenterZ);
   terrain.receiveShadow = true;
@@ -406,17 +433,9 @@ export function createMonacoTrack(scene) {
   // Mar Mediterráneo y Port Hercule.
   const waterGeometry = new THREE.PlaneGeometry(1600, 1750, 1, 1);
   waterGeometry.rotateX(-Math.PI / 2);
-  const water = new THREE.Mesh(
-    waterGeometry,
-    new THREE.MeshStandardMaterial({
-      color: 0x075b83,
-      roughness: 0.1,
-      metalness: 0.8,
-      emissive: 0x062c45,
-      emissiveIntensity: 0.22,
-      side: THREE.DoubleSide
-    })
-  );
+  const waterTime={value:0};
+  const boats=addYachts(group,berths,scale,portWaterHeight);
+  const water = new THREE.Mesh(waterGeometry,harbourMaterial(boats,solarDirection,waterTime));
   water.name = 'Monaco_Harbour_Water';
   water.position.set(0, portWaterHeight, 300);
   water.receiveShadow = true;
@@ -427,7 +446,7 @@ export function createMonacoTrack(scene) {
     const geo=new THREE.ExtrudeGeometry(shape,{depth,bevelEnabled:false});
     geo.rotateX(Math.PI/2);
     const mesh=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color}));
-    mesh.name=name; mesh.position.y=top; mesh.receiveShadow=true;
+    mesh.name=name; mesh.position.y=top; mesh.receiveShadow=true; mesh.castShadow=true;
     group.add(mesh);
   }
   for (const pier of piers) slab(pier,-.16,2.3,0xb2a698,'Port Hercule');
@@ -473,7 +492,7 @@ export function createMonacoTrack(scene) {
   garages.name='Monaco_Pit_Garages';
   garages.count=garageCount; garages.castShadow=true;
   group.add(garages);
-  addYachts(group, berths, scale, portWaterHeight);
+
 
   // Carpintería, terrazas y cornisas en coordenadas locales de cada fachada.
   // Un lote de piezas por sector y nivel de detalle, sin objetos por ventana.
@@ -1310,6 +1329,7 @@ export function createMonacoTrack(scene) {
   return {
     group,
     updateOcclusion,
+    updateWater(dt){ waterTime.value+=dt; },
     road: sectors.get(road) ?? road,
     curve,
     redLampMaterial,
@@ -1595,6 +1615,7 @@ function addYachts(group, berths, mapScale, waterY) {
   loft(hull,white,section(.33),section(.41));
   loft(hull,white,section(.445),rim,true);
   loft(deck,silver,section(.41),section(.445));
+  const decks=[rim];
   const edge=rim.map(([x,y,z])=>[x,y+.14,z]);
   loft(deck,white,rim,edge,true);
   const floor=edge.map(([x,y,z])=>[x*.977,y+.025,z*.937]);
@@ -1619,6 +1640,7 @@ function addYachts(group, berths, mapScale, waterY) {
     loft(deck,white,ring(0,1,0,0),sill);
     loft(glass,0x17344b,sill,top,true);
     const roof=ring(h,1.06,-1.15,1.03);
+    decks.push(roof);
     loft(deck,white,roof,ring(h+.21,1.04,-1.05,1.07),true);
     for(const side of [-1,1]) {
       for(const x of [a+.6,a+3,b-3.1]){
@@ -1672,6 +1694,7 @@ function addYachts(group, berths, mapScale, waterY) {
     box(fittings,color,-11.75+i*.09,3.92-i*.29,-1.62,1.04,.29,.035);
   }
 
+  let hulls;
   const paints=[0xffffff,0x203c55,0xe9e4d8,0x688290,0xf9fafb,0x323941];
   const dummy=new THREE.Object3D();
   for(const [name,pieces,metalness,roughness] of [
@@ -1690,6 +1713,7 @@ function addYachts(group, berths, mapScale, waterY) {
     const mat=new THREE.MeshStandardMaterial({vertexColors:true,metalness,roughness});
     const batch=new THREE.InstancedMesh(geometry,mat,berths.length);
     batch.name='Port_Hercule_Yacht_'+name;
+    if(pieces===hull) hulls=batch;
     batch.castShadow=pieces===hull || pieces===deck;
     batch.receiveShadow=pieces!==glass;
     berths.forEach(([x,z,yaw],i)=>{
@@ -1703,6 +1727,7 @@ function addYachts(group, berths, mapScale, waterY) {
     });
     group.add(batch);
   }
+  return {hulls,decks,waterY,waterline:section(.24).map(([x,y,z])=>[x,0,z])};
 }
 
 // Colores de camiseta por instancia, piel y postura independientes de la camiseta.
@@ -1915,4 +1940,71 @@ function addMountainForest(root,cx,cz,rx,rz){
     trees.computeBoundingSphere();
     root.add(trees);
   }
+}
+// El mapa solar sigue al piloto. Para los barcos amarrados se guarda además
+// la proyección de sus cubiertas sobre el agua fuera del alcance de PCSS.
+function harbourMaterial(boats,axis,clock){
+  const mask=document.createElement('canvas');
+  mask.width=mask.height=1536;
+  const ctx=mask.getContext('2d');
+  ctx.fillStyle='white';ctx.fillRect(0,0,1536,1536);
+  // Cuadrado de 512 m a tres muestras por metro. Z crece hacia abajo.
+  ctx.setTransform(3,0,0,3,420*3,-225*3);
+  const p=new THREE.Vector3(),matrix=new THREE.Matrix4();
+  const project=(ring,shade)=>{
+    ctx.beginPath();
+    for(const [x,y,z] of ring){
+      p.set(x,y,z).applyMatrix4(matrix);
+      const h=(p.y-boats.waterY)/axis.y;
+      ctx.lineTo(p.x-axis.x*h,p.z-axis.z*h);
+    }
+    ctx.closePath();ctx.fillStyle=shade;ctx.fill();
+  };
+  for(let i=0;i<boats.hulls.count;i++){
+    boats.hulls.getMatrixAt(i,matrix);
+    project(boats.waterline,'#525252');
+    for(const ring of boats.decks) project(ring,'#202020');
+  }
+  const shade=new THREE.CanvasTexture(mask);
+  shade.flipY=false;
+  shade.colorSpace=THREE.NoColorSpace;
+  const waves=surface('waves').normalMap;
+  const sea=new THREE.MeshStandardMaterial({
+    color:0x086184,metalness:0,roughness:.245,envMapIntensity:.26,
+    normalMap:waves
+  });
+  sea.onBeforeCompile=shader=>{
+    shader.uniforms.seaTime=clock;
+    shader.uniforms.boatShade={value:shade};
+    shader.vertexShader='varying vec2 seaXZ;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      seaXZ=(modelMatrix*vec4(position,1.)).xz;
+    `);
+    shader.fragmentShader='uniform float seaTime; uniform sampler2D boatShade; varying vec2 seaXZ;\n'+shader.fragmentShader
+      .replace('#include <normal_fragment_maps>',`
+        vec2 swell=texture2D(normalMap,seaXZ/14.0+seaTime*vec2(.028,-.013)).rg*2.-1.;
+        vec2 ripple=texture2D(normalMap,(seaXZ.yx+swell*.32)/5.4+seaTime*vec2(-.024,.044)).gr*2.-1.;
+        vec2 slope=.82*swell+.54*ripple;
+        normal=normalize(mat3(viewMatrix)*vec3(slope.x,1.,slope.y));
+        vec2 maskUV=(seaXZ+vec2(420.,-225.)+slope*.24)/512.;
+        float openWater=texture2D(boatShade,maskUV).r;
+      `)
+      .replace('#include <opaque_fragment>',`
+        vec3 eyeDir=normalize(vViewPosition);
+        vec3 reflected=inverseTransformDirection(reflect(-eyeDir,normal),viewMatrix);
+        float fresnel=pow(1.-clamp(dot(normal,eyeDir),0.,1.),4.);
+        vec3 skyTint=mix(vec3(.52,.7,.81),vec3(.11,.32,.62),clamp(reflected.y,0.,1.));
+        outgoingLight+=skyTint*(.022+.29*fresnel);
+        #if NUM_DIR_LIGHTS > 0
+          // Dos escalas de destello alineadas con la luz direccional de la escena.
+          float glint=max(dot(normal,normalize(eyeDir+directionalLights[0].direction)),0.);
+          float lit=clamp(dot(reflectedLight.directDiffuse,vec3(0.,6.,4.)),0.,1.);
+          outgoingLight+=directionalLights[0].color*lit*
+            (.075*pow(glint,32.)+1.45*pow(glint,390.));
+        #endif
+        outgoingLight*=mix(.35,1.,openWater);
+        #include <opaque_fragment>
+      `);
+  };
+  return sea;
 }

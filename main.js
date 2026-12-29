@@ -550,7 +550,7 @@ ground.receiveShadow = true;
 scene.add(ground);
 
 // CIRCUITO MODULAR DE MÓNACO.
-const monacoTrack = createMonacoTrack(scene);
+const monacoTrack = createMonacoTrack(scene,sunAxis);
 const curve = monacoTrack.curve;
 // Desfase entre el centro de la spline y la cara superior del asfalto.
 const TRACK_SURFACE_OFFSET = 0.185;
@@ -1208,6 +1208,7 @@ function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.035);
   cloudUniforms.uTime.value += dt;
+  monacoTrack.updateWater(dt);
   update(dt);
   monacoTrack.updateOcclusion(camera, sun);
   composer.render();
