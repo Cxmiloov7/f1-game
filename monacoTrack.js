@@ -58,41 +58,28 @@ export function createMonacoTrack(scene) {
   const METERS_PER_DEG_LON = 111320 * Math.cos(lat0Rad);
   const METERS_PER_DEG_LAT = 110540;
 
-  // Perfil suave por distancia normalizada: Casino +38 m; túnel/puerto/piscina a nivel del mar.
-  const elevationKeys = [
-    [0.00, 0], [0.045, 8], [0.105, 38], [0.16, 34],
-    [0.22, 19], [0.285, 7], [0.34, 0], [0.48, 0],
-    [0.68, 0], [0.82, 0], [0.93, 0], [1.00, 0]
-  ];
-
-  function smoothElevation(t) {
-    for (let i = 0; i < elevationKeys.length - 1; i++) {
-      const [t0, y0] = elevationKeys[i];
-      const [t1, y1] = elevationKeys[i + 1];
-      if (t <= t1) {
-        const u = THREE.MathUtils.clamp((t - t0) / (t1 - t0), 0, 1);
-        const s = u * u * (3 - 2 * u);
-        return THREE.MathUtils.lerp(y0, y1, s);
-      }
-    }
-    return 0;
-  }
-
-  const gpsPoints = gpsCoordinates.map(([lon, lat], index) => {
-    const x = (lon - lon0) * METERS_PER_DEG_LON;
-    const z = -(lat - lat0) * METERS_PER_DEG_LAT;
-    const t = index / (gpsCoordinates.length - 1);
-    return new THREE.Vector3(x, smoothElevation(t), z);
+  // El GeoJSON empieza junto al Casino. La recta de salida está en el
+  // boulevard Albert Ier, unos 200 metros antes de Sainte Dévote.
+  const points = gpsCoordinates.slice(0, -1).map(([lon, lat]) =>
+    new THREE.Vector3((lon - lon0) * METERS_PER_DEG_LON, 0, -(lat - lat0) * METERS_PER_DEG_LAT));
+  const gpsPoints = points.slice(118).concat(points.slice(0, 118));
+  const distances = [0];
+  gpsPoints.forEach((point, i) => distances.push(distances[i] +
+    point.distanceTo(gpsPoints[(i + 1) % gpsPoints.length])));
+  // Perfil aproximado en metros sobre la cota del puerto.
+  const heights = [[0,0],[205,0],[430,16],[680,35],[825,38],[910,35],
+    [1110,26],[1260,16],[1350,10],[1460,5],[1590,3],[1870,0],[3337,0]];
+  gpsPoints.forEach((point, i) => {
+    const m = distances[i] * 3337 / distances.at(-1);
+    const j = heights.findIndex(([end]) => end > m);
+    const [start, low] = heights[j - 1];
+    const [end, high] = heights[j];
+    point.y = THREE.MathUtils.lerp(low, high, (m - start) / (end - start));
   });
-
-  // El GeoJSON ya cierra el LineString repitiendo el primer punto.
-  // Se retira ese duplicado para que CatmullRomCurve3 closed=true cierre suavemente.
-  const last = gpsPoints[gpsPoints.length - 1];
-  const first = gpsPoints[0];
-  if (last.distanceToSquared(first) < 0.01) gpsPoints.pop();
-
   const curve = new THREE.CatmullRomCurve3(gpsPoints, true, 'centripetal');
   curve.arcLengthDivisions = 12000;
+  const scale = 3337 / curve.getLength();
+  gpsPoints.forEach(point => point.multiplyScalar(scale));
   curve.updateArcLengths();
 
   const TRACK_WIDTH = 13.5; // Ancho ampliado para una pista F1 más realista.
@@ -267,7 +254,7 @@ export function createMonacoTrack(scene) {
   const posts = new THREE.InstancedMesh(postGeometry, postMaterial, railCount * 2);
   posts.name = 'Monaco_GeoJSON_Guardrail_Posts';
 
-  const beamGeometry = new THREE.BoxGeometry(RAIL_STEP + 0.12, 0.22, 0.12);
+  const beamGeometry = new THREE.BoxGeometry(0.14, 0.62, RAIL_STEP + 0.21);
   const beamMaterial = new THREE.MeshStandardMaterial({ color: 0xaab3b8, metalness: 0.86, roughness: 0.3 });
   const beams = new THREE.InstancedMesh(beamGeometry, beamMaterial, railCount * 2);
   beams.name = 'Monaco_GeoJSON_Guardrail_Beams';
@@ -286,7 +273,7 @@ export function createMonacoTrack(scene) {
       dummy.updateMatrix();
       posts.setMatrixAt(postIndex++, dummy.matrix);
 
-      dummy.position.set(edge.x, edge.y + 0.95, edge.z);
+      dummy.position.set(edge.x, edge.y + 0.76, edge.z);
       dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
@@ -296,6 +283,36 @@ export function createMonacoTrack(scene) {
   posts.instanceMatrix.needsUpdate = true;
   beams.instanceMatrix.needsUpdate = true;
   group.add(posts, beams);
+
+  // Paneles del circuito en la recta, sin añadir una llamada por cartel.
+  const banner = document.createElement('canvas');
+  banner.width=1024;
+  banner.height=128;
+  const ctxBanner=banner.getContext('2d');
+  ctxBanner.fillStyle='#ca102b';
+  ctxBanner.fillRect(0,0,1024,128);
+  ctxBanner.fillStyle='#ffffff';
+  ctxBanner.font='italic 900 95px Arial';
+  ctxBanner.fillText('MONACO',95,96);
+  ctxBanner.font='bold 52px Arial';
+  ctxBanner.fillText('GRAND PRIX',590,84);
+  const bannerTexture = new THREE.CanvasTexture(banner);
+  bannerTexture.colorSpace=THREE.SRGBColorSpace;
+  bannerTexture.anisotropy=8;
+  const boards = new THREE.InstancedMesh(new THREE.PlaneGeometry(7.94,1),
+    new THREE.MeshBasicMaterial({map:bannerTexture, toneMapped:false}), 64);
+  let count=0;
+  for(let m=-100;m<156;m+=8){
+    const frame=getFrameAtDistance((1+m/curve.getLength())%1);
+    for(const side of [-1,1]){
+      dummy.position.copy(frame.center).addScaledVector(frame.lateral,side*(HALF_WIDTH-.19));
+      dummy.position.y+=.73;
+      dummy.rotation.set(0,Math.atan2(frame.tangent.x,frame.tangent.z)-side*Math.PI/2,0);
+      dummy.updateMatrix();
+      boards.setMatrixAt(count++,dummy.matrix);
+    }
+  }
+  group.add(boards);
 
   // Segmentos de límite exportados y consultas espaciales para main.js.
   const collisionSegments = [];
@@ -324,8 +341,7 @@ export function createMonacoTrack(scene) {
     for (let i = 0; i < COLLISION_COUNT; i++) {
       const ta = i / COLLISION_COUNT;
       const tb = (i + 1) / COLLISION_COUNT;
-      const a = curve.getPointAt(ta);
-      const b = curve.getPointAt(tb);
+      const { a, b } = collisionSegments[i];
       const abx = b.x - a.x;
       const abz = b.z - a.z;
       const lengthSq = abx * abx + abz * abz;
@@ -333,15 +349,14 @@ export function createMonacoTrack(scene) {
         ? ((position.x - a.x) * abx + (position.z - a.z) * abz) / lengthSq
         : 0;
       const u = THREE.MathUtils.clamp(rawU, 0, 1);
-      const center = new THREE.Vector3().lerpVectors(a, b, u);
-      const dx = position.x - center.x;
-      const dz = position.z - center.z;
+      const dx = position.x - a.x - abx * u;
+      const dz = position.z - a.z - abz * u;
       const d2 = dx * dx + dz * dz;
 
       if (d2 < bestDistanceSq) {
         bestDistanceSq = d2;
         bestT = THREE.MathUtils.lerp(ta, tb, u);
-        bestCenter = center;
+        bestCenter = new THREE.Vector3().lerpVectors(a, b, u);
         bestTangent = new THREE.Vector3(abx, b.y - a.y, abz).normalize();
       }
     }
@@ -409,7 +424,7 @@ export function createMonacoTrack(scene) {
   terrainGeometry.rotateX(-Math.PI / 2);
   const terrainPositions = terrainGeometry.attributes.position;
   const terrainCenterX = -105;
-  const terrainCenterZ = -470;
+  const terrainCenterZ = 295;
   const portWaterHeight = -1.5;
 
   for (let i = 0; i < terrainPositions.count; i++) {
@@ -422,8 +437,8 @@ export function createMonacoTrack(scene) {
     let y = THREE.MathUtils.lerp(localTrackY, distantHillY, hillBlend);
 
     // Zona baja del puerto: plataforma a nivel de muelle.
-    if (nearest.sample.u >= 0.50 && nearest.sample.u <= 0.85 && nearest.sample.lateral.dot(new THREE.Vector3(x - nearest.sample.center.x, 0, z - nearest.sample.center.z)) < 0 && nearest.distance > 10) {
-      const portBlend = 1 - THREE.MathUtils.smoothstep(nearest.distance, 10, 120);
+    if (nearest.sample.u >= 0.56 && nearest.sample.u <= 0.87 && nearest.sample.lateral.dot(new THREE.Vector3(x - nearest.sample.center.x, 0, z - nearest.sample.center.z)) > 0 && nearest.distance > 10) {
+      const portBlend = THREE.MathUtils.smoothstep(nearest.distance, 10, 19);
       y = THREE.MathUtils.lerp(y, portWaterHeight - 0.35, portBlend);
     }
     terrainPositions.setY(i, y);
@@ -468,9 +483,9 @@ export function createMonacoTrack(scene) {
   terrain.receiveShadow = true;
   group.add(terrain);
 
-  // Puerto: agua brillante colocada en el lado exterior de la sección 0.50–0.85.
-  const harborFrame = getFrameAtDistance(0.665);
-  const harborCenter = harborFrame.center.clone().addScaledVector(harborFrame.lateral, -190);
+  // Puerto: agua brillante colocada en el lado exterior de la sección 0.56–0.87.
+  const harborFrame = getFrameAtDistance(0.748);
+  const harborCenter = harborFrame.center.clone().addScaledVector(harborFrame.lateral, 125);
   const harborAngle = Math.atan2(harborFrame.tangent.x, harborFrame.tangent.z);
   const waterGeometry = new THREE.PlaneGeometry(1200, 1200, 1, 1);
   waterGeometry.rotateX(-Math.PI / 2);
@@ -493,18 +508,18 @@ export function createMonacoTrack(scene) {
 
   // Muelle de hormigón y tablones de madera, alineados con la costa.
   const quay = new THREE.Mesh(
-    new THREE.BoxGeometry(620, 1.15, 13),
+    new THREE.BoxGeometry(110, 1.15, 13),
     new THREE.MeshStandardMaterial({ color: 0xaaa69b, roughness: 0.9 })
   );
   quay.name = 'Monaco_Harbour_Quay';
-  quay.position.copy(harborCenter).addScaledVector(harborFrame.lateral, 150);
+  quay.position.copy(harborCenter).addScaledVector(harborFrame.lateral, -75);
   quay.position.y = 0.05;
   quay.rotation.y = harborAngle + Math.PI / 2;
   quay.receiveShadow = true;
   group.add(quay);
 
   const dockDeck = new THREE.Mesh(
-    new THREE.BoxGeometry(600, 0.18, 8),
+    new THREE.BoxGeometry(106, 0.18, 8),
     new THREE.MeshStandardMaterial({ color: 0x79563a, roughness: 0.88 })
   );
   dockDeck.position.copy(quay.position);
@@ -531,9 +546,9 @@ export function createMonacoTrack(scene) {
   );
   const yachtDummy = new THREE.Object3D();
   for (let i = 0; i < yachtCount; i++) {
-    const u = 0.55 + (i / (yachtCount - 1)) * 0.23;
+    const u = 0.64 + (i / (yachtCount - 1)) * 0.185;
     const frame = getFrameAtDistance(u);
-    const berth = frame.center.clone().addScaledVector(frame.lateral, -28);
+    const berth = frame.center.clone().addScaledVector(frame.lateral, 34);
     const yaw = Math.atan2(frame.tangent.x, frame.tangent.z) + Math.PI / 2;
     yachtDummy.position.set(berth.x, portWaterHeight + 1.35, berth.z);
     yachtDummy.rotation.set(0, yaw, 0);
@@ -565,7 +580,7 @@ export function createMonacoTrack(scene) {
   for (let row = 0; row < 6; row++) {
     for (let col = 0; col < 5; col++) {
       const x = 25 + col * 98;
-      const y = 18 + row * 82;
+      const y = 18 + row * 142;
       architectureCtx.fillStyle = '#9b795b';
       architectureCtx.fillRect(x - 5, y - 5, 65, 63);
       architectureCtx.fillStyle = '#354e60';
@@ -645,14 +660,14 @@ export function createMonacoTrack(scene) {
   }
 
   // Edificios densos en dos filas; se omite el lado marino derecho en el puerto.
-  const architectureZones = [[0.015, 0.49], [0.86, 0.995], [0.50, 0.85]];
+  const architectureZones = [[0.015, 0.55], [0.88, 0.995], [0.56, 0.87]];
   for (let zone = 0; zone < architectureZones.length && buildingCount < buildingCapacity; zone++) {
     const [u0, u1] = architectureZones[zone];
     const step = zone === 2 ? 0.012 : 0.009;
     for (let u = u0; u <= u1 && buildingCount < buildingCapacity; u += step) {
       const frame = getFrameAtDistance(u);
       for (const side of [-1, 1]) {
-        if (zone === 2 && side === -1) continue; // lateral negativo = lado del mar
+        if (zone === 2 && side === 1) continue; // lado del mar
         for (let row = 0; row < 2; row++) {
           if (buildingCount >= buildingCapacity) break;
           const offset = row === 0 ? 21 + ((Math.floor(u * 1000) % 3) * 1.4) : 48 + ((Math.floor(u * 700) % 4) * 2.1);
@@ -674,7 +689,7 @@ export function createMonacoTrack(scene) {
   group.add(buildings);
 
   // Casino Belle Époque: volumen crema, columnas, cúpulas verdes y jardines.
-  const casinoFrame = getFrameAtDistance(0.205);
+  const casinoFrame = getFrameAtDistance(0.274);
   const casinoCenter = casinoFrame.center.clone().addScaledVector(casinoFrame.lateral, -39);
   if (buildingCandidateIsSafe(casinoCenter.x, casinoCenter.z, 46, 25, Math.atan2(casinoFrame.tangent.x, casinoFrame.tangent.z))) {
     const casino = new THREE.Group();
@@ -735,7 +750,7 @@ export function createMonacoTrack(scene) {
   const palmCandidates = [];
   const lampCandidates = [];
   for (let u = 0.035; u < 0.99; u += 0.018) {
-    if (u > 0.50 && u < 0.85) continue;
+    if (u > 0.56 && u < 0.87) continue;
     const frame = getFrameAtDistance(u);
     for (const side of [-1, 1]) {
       const p = frame.center.clone().addScaledVector(frame.lateral, side * 24);
@@ -860,7 +875,7 @@ export function createMonacoTrack(scene) {
     const harborSide = nearest.sample.lateral.dot(
       new THREE.Vector3(x - nearest.sample.center.x, 0, z - nearest.sample.center.z)
     );
-    if (nearest.sample.u >= 0.50 && nearest.sample.u <= 0.85 && harborSide < 0) continue;
+    if (nearest.sample.u >= 0.56 && nearest.sample.u <= 0.87 && harborSide > 0) continue;
 
     const groundY = getScatteredGroundHeight(x, z, nearest);
     const roll = scatterRandom();
@@ -943,8 +958,8 @@ export function createMonacoTrack(scene) {
   const ridgeDummy = new THREE.Object3D();
   for (let i = 0; i < 24; i++) {
     const angle = i / 24 * Math.PI * 2;
-    const radiusX = terrainWidth * 0.47;
-    const radiusZ = terrainDepth * 0.47;
+    const radiusX = terrainWidth * 0.65;
+    const radiusZ = terrainDepth * 0.62;
     const x = terrainCenterX + Math.cos(angle) * radiusX;
     const z = terrainCenterZ + Math.sin(angle) * radiusZ;
     const h = 65 + (i % 5) * 13;
@@ -958,15 +973,15 @@ export function createMonacoTrack(scene) {
   group.add(ridges);
 
 
-  // TÚNEL: estructura continua siguiendo exactamente la curva entre u=0.41 y 0.50.
-  const tunnelStart = 0.41;
-  const tunnelEnd = 0.50;
+  // TÚNEL: estructura continua siguiendo exactamente la curva entre u=0.46 y 0.54.
+  const tunnelStart = 0.46;
+  const tunnelEnd = 0.54;
   const tunnelLength = curve.getLength() * (tunnelEnd - tunnelStart);
   const tunnelSteps = Math.ceil(tunnelLength / 5.5);
   const tunnelWallMaterial = new THREE.MeshStandardMaterial({ color: 0x34383b, roughness: 0.92 });
   const tunnelRoofMaterial = new THREE.MeshStandardMaterial({ color: 0x252a2e, roughness: 0.96 });
-  const tunnelWalls = new THREE.InstancedMesh(new THREE.BoxGeometry(5.8, 6.5, 0.9), tunnelWallMaterial, tunnelSteps * 2);
-  const tunnelRoof = new THREE.InstancedMesh(new THREE.BoxGeometry(5.8, 0.9, TRACK_WIDTH + 3.5), tunnelRoofMaterial, tunnelSteps);
+  const tunnelWalls = new THREE.InstancedMesh(new THREE.BoxGeometry(0.9, 6.5, 5.8), tunnelWallMaterial, tunnelSteps * 2);
+  const tunnelRoof = new THREE.InstancedMesh(new THREE.BoxGeometry(TRACK_WIDTH + 3.5, 0.9, 5.8), tunnelRoofMaterial, tunnelSteps);
   const tunnelSeaColumns = new THREE.InstancedMesh(new THREE.BoxGeometry(0.9, 6.5, 0.9), tunnelWallMaterial, Math.max(1, Math.ceil(tunnelLength / 12)));
   const tunnelLEDs = new THREE.InstancedMesh(
     new THREE.BoxGeometry(3.2, 0.16, 1.0),
@@ -980,7 +995,7 @@ export function createMonacoTrack(scene) {
     const u = tunnelStart + (i + 0.5) / tunnelSteps * (tunnelEnd - tunnelStart);
     const frame = getFrameAtDistance(u);
     const yaw = Math.atan2(frame.tangent.x, frame.tangent.z);
-    const inlandWall = frame.center.clone().addScaledVector(frame.lateral, HALF_WIDTH + 0.45);
+    const inlandWall = frame.center.clone().addScaledVector(frame.lateral, -HALF_WIDTH - 0.45);
     tunnelDummy.position.set(inlandWall.x, frame.center.y + 3.25, inlandWall.z);
     tunnelDummy.rotation.set(0, yaw, 0);
     tunnelDummy.updateMatrix();
@@ -991,7 +1006,7 @@ export function createMonacoTrack(scene) {
     tunnelDummy.updateMatrix();
     tunnelRoof.setMatrixAt(i, tunnelDummy.matrix);
     if (i % Math.max(1, Math.round(12 / (tunnelLength / tunnelSteps))) === 0 && tunnelColumnIndex < tunnelSeaColumns.count) {
-      const seaSide = frame.center.clone().addScaledVector(frame.lateral, -HALF_WIDTH - 0.5);
+      const seaSide = frame.center.clone().addScaledVector(frame.lateral, HALF_WIDTH + 0.5);
       tunnelDummy.position.set(seaSide.x, frame.center.y + 3.25, seaSide.z);
       tunnelDummy.updateMatrix();
       tunnelSeaColumns.setMatrixAt(tunnelColumnIndex++, tunnelDummy.matrix);
@@ -1029,7 +1044,7 @@ export function createMonacoTrack(scene) {
   const redLampMaterial = new THREE.MeshStandardMaterial({ color: 0x5c0808, emissive: 0xff0000, emissiveIntensity: 2.8 });
   for (let i = 0; i < 5; i++) {
     const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), redLampMaterial);
-    lamp.position.set(-1.6 + i * 0.8, 6.25, 0.34);
+    lamp.position.set(-1.6 + i * 0.8, 6.25, -0.34);
     gantry.add(lamp);
   }
   gantry.position.set(startFrame.center.x, startFrame.center.y + 0.15, startFrame.center.z);
@@ -1038,13 +1053,15 @@ export function createMonacoTrack(scene) {
 
   // Líneas blancas de parrilla antes de la línea de meta.
   const gridMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
+  const finish = new THREE.Mesh(new THREE.BoxGeometry(TRACK_WIDTH, 0.02, 0.42), gridMaterial);
+  finish.position.y = 0.05;
+  gantry.add(finish);
   const gridMarks = new THREE.InstancedMesh(new THREE.BoxGeometry(2.4, 0.035, 0.22), gridMaterial, 24);
   const gridDummy = new THREE.Object3D();
   let gridIndex = 0;
-  for (let row = 1; row <= 6; row++) {
-    const u = (1 - row * 8 / curve.getLength()) % 1;
-    const frame = getFrameAtDistance(u);
+  for (let row = 1; row <= 10; row++) {
     for (const side of [-1, 1]) {
+      const frame = getFrameAtDistance(1 - (row * 14 + side * 4 - 3.2) / curve.getLength());
       gridDummy.position.copy(frame.center).addScaledVector(frame.lateral, side * 2.4);
       gridDummy.position.y += 0.19;
       gridDummy.rotation.y = Math.atan2(frame.tangent.x, frame.tangent.z);
@@ -1077,7 +1094,7 @@ export function createMonacoTrack(scene) {
     for (const side of [-1, 1]) {
       const edge = frame.center.clone().addScaledVector(frame.lateral, side * (HALF_WIDTH + 0.15));
       fenceDummy.position.set(edge.x, frame.center.y + 2.65, edge.z);
-      fenceDummy.rotation.set(0, yaw, 0);
+      fenceDummy.rotation.set(0, yaw + Math.PI / 2, 0);
       fenceDummy.updateMatrix();
       fencePosts.setMatrixAt(fenceIndex, fenceDummy.matrix);
       fenceDummy.position.y = frame.center.y + 2.35;
@@ -1098,6 +1115,7 @@ export function createMonacoTrack(scene) {
     group,
     road,
     curve,
+    redLampMaterial,
     gpsCoordinates,
     origin: { longitude: lon0, latitude: lat0 },
     trackLengthMeters: curve.getLength(),
@@ -1111,3 +1129,4 @@ export function createMonacoTrack(scene) {
     isOutsideBarrier
   };
 }
+

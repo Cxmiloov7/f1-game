@@ -60,6 +60,12 @@
       #help { left: 10px; bottom: 10px; font-size: 10px; }
       #status { top: 10px; right: 10px; font-size: 10px; }
     }
+    #help {display:none}
+    #map {position:fixed; bottom:14px; left:15px; width:min(23vw,220px); z-index:4; background:#09101abc; border-radius:9px}
+    #raceInfo {white-space:pre; font:bold 13px/1.7 monospace; border-right:4px solid #ff334c}
+    #hud {min-width:145px; border-left:4px solid #ff334c}
+    #menuPanel {border-top:4px solid #ff334c}
+    @media(max-width:650px){#raceInfo{font-size:10px;right:6px}#hud{left:6px;min-width:110px;padding:8px}#status{right:6px}}
   </style>
   <script type="importmap">
     {
@@ -73,8 +79,8 @@
 <body>
   <section id="menu">
     <div id="menuPanel">
-      <h1>F1 GAME 3D</h1>
-      <p>Configura tu piloto y prepárate para salir a pista.</p>
+      <h1>MÓNACO  /  GRAND PRIX</h1>
+      <p>3,337 km · 3 vueltas · 20 pilotos · Vista de cockpit</p>
       <label for="teamSelect">ESCUDERÍA</label>
       <select id="teamSelect">
         <option value="ferrari">Scuderia Ferrari</option>
@@ -97,24 +103,20 @@
       <select id="circuitSelect">
         <option value="Monaco" selected>Mónaco — Circuit de Monaco</option>
       </select>
-      <p id="circuitNote">Trazado de Mónaco generado mediante spline y malla extruida. Los demás circuitos se añadirán posteriormente.</p>
+      <p id="circuitNote">W / ↑ Acelerar · S / ↓ Frenar y reversa · A y D / ← → Girar<br>Espacio · DRS &nbsp; / &nbsp; R · Reiniciar la carrera</p>
       <button id="startRace" type="button">INICIAR CARRERA</button>
     </div>
   </section>
   <div id="hud">
     <div id="speed">0 <span>KM/H</span></div>
-    <div id="gear">MARCHA N · ARCADE</div>
+    <div id="gear">MARCHA N</div>
     <div id="turboWrap"><div id="turboBar"></div></div>
     <div id="turboLabel">TURBO / DRS · ESPACIO</div>
   </div>
-  <div id="status">CÁMARA · TERCERA PERSONA</div>
+  <div id="status">MÓNACO · COCKPIT</div>
   <div id="raceInfo">PARRILLA · 20 PILOTOS · 19 IA</div>
-  <div id="help">
-    <b>CONTROLES</b><br>
-    W / ↑ Acelerar · S / ↓ Frenar y reversa<br>
-    A / ← y D / → Girar<br>
-    ESPACIO Turbo / DRS · R Reiniciar
-  </div>
+  <canvas id="map" width="400" height="200" aria-label="Mapa del circuito"></canvas>
   <script type="module" src="./main.js"></script>
 </body>
 </html>
+

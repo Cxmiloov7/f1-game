@@ -11,7 +11,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x78b6df);
 scene.fog = new THREE.Fog(0x9bc8df, 145, 330);
 
-const camera = new THREE.PerspectiveCamera(82, window.innerWidth / window.innerHeight, 0.1, 500);
+const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 500);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -46,7 +46,7 @@ sun.shadow.camera.left = -90;
 sun.shadow.camera.right = 90;
 sun.shadow.camera.top = 90;
 sun.shadow.camera.bottom = -90;
-scene.add(sun);
+scene.add(sun, sun.target);
 
  
 // PCSS (Percentage-Closer Soft Shadows): búsqueda de bloqueadores y filtro
@@ -511,7 +511,7 @@ const ground = new THREE.Mesh(
   })
 );
 ground.rotation.x = -Math.PI / 2;
-ground.position.y = -0.6;
+ground.position.y = -5;
 ground.receiveShadow = true;
 scene.add(ground);
 
@@ -522,7 +522,57 @@ const curve = monacoTrack.curve;
 const TRACK_SURFACE_OFFSET = 0.185;
 
 // MONOPLAZAS
-let car = crearAutoF1('ferrari');
+// El piloto y el visor exteriores quedan fuera de la vista de a bordo.
+function playerCar(team) {
+  const model = crearAutoF1(team);
+  for (const name of ['casco_piloto', 'visor_casco', 'halo_pata_central', 'arco_halo', 'hueco_cockpit']) {
+    model.getObjectByName(name).visible = false;
+  }
+  const carbon = new THREE.MeshStandardMaterial({color:0x171a20, roughness:0.53});
+  const paint = model.getObjectByName('nariz_afilada').material;
+  const tube = (parent, points, r, material) => {
+    const path = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
+    parent.add(new THREE.Mesh(new THREE.TubeGeometry(path, 40, r, 10), material));
+  };
+  tube(model, [[-.49,1.29,-.66],[-.46,1.46,-.99],[0,1.54,-1.29],[.46,1.46,-.99],[.49,1.29,-.66]], .033, carbon);
+  tube(model, [[-.47,1.08,-.65],[-.4,1.01,-1.15],[0,.96,-1.42],[.4,1.01,-1.15],[.47,1.08,-.65]], .065, paint);
+  const wheel = new THREE.Group();
+  model.add(wheel);
+  model.userData.steering = wheel;
+  wheel.position.set(0,1.015,-1.10);
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(.308,.132,.045),carbon);
+  wheel.add(plate);
+  for (const side of [-1,1]) {
+    tube(wheel, [[side*.112,.05,0],[side*.163,.068,0],[side*.164,-.056,0],[side*.104,-.053,0]],.023,carbon);
+    for (const [i,color] of [0xff3547,0x00dcff,0xffdc42].entries()) {
+      const button = new THREE.Mesh(new THREE.CylinderGeometry(.011,.011,.01,12),new THREE.MeshBasicMaterial({color}));
+      button.position.set(side*(.099+i*.021),.024-i*.024,.025);
+      button.rotation.x = Math.PI/2;
+      wheel.add(button);
+    }
+  }
+  const panel = document.createElement('canvas');
+  panel.width=384; panel.height=192;
+  const map = new THREE.CanvasTexture(panel);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(.164,.082), new THREE.MeshBasicMaterial({map,toneMapped:false}));
+  screen.position.z=.024;
+  wheel.add(screen);
+  const ctx=panel.getContext('2d');
+  model.userData.display = (speed,gear) => {
+    ctx.fillStyle='#081219'; ctx.fillRect(0,0,384,192);
+    ctx.fillStyle='#63ffd9'; ctx.font='bold 122px monospace'; ctx.fillText(gear,18,154);
+    ctx.fillStyle='white'; ctx.font='bold 86px monospace'; ctx.fillText(String(speed).padStart(3,' '),150,125);
+    ctx.font='bold 31px sans-serif'; ctx.fillText('KM/H',218,166);
+    for(let i=0;i<14;i++){
+      ctx.fillStyle=i>speed%40/3?'#283541':i<6?'#27ffae':i<11?'#ff3434':'#7bafff';
+      ctx.fillRect(10+i*26,7,19,14);
+    }
+    map.needsUpdate=true;
+  };
+  return model;
+}
+let car = playerCar('ferrari');
 scene.add(car);
 
 // Parrilla de 20 coches: el jugador y 19 pilotos de IA.
@@ -544,9 +594,8 @@ const rivalesIA = equiposIA.map((equipo, indice) => {
   scene.add(autoIA);
   return {
     auto: autoIA,
-    progreso: 0.015 + (indice + 1) * (14 / curve.getLength()),
-    velocidad: 25 + (indice % 5) * 1.7,
-    variacion: 0.92 + (indice % 4) * 0.045
+    lane: indice % 2 ? 2.4 : -2.4,
+    pace: 0.91 + (indice % 4) * 0.018
   };
 });
 
@@ -561,7 +610,7 @@ document.querySelector('#startRace').addEventListener('click', () => {
   const selectedCircuit = circuitSelect.value;
 
   scene.remove(car);
-  car = crearAutoF1(selectedTeam);
+  car = playerCar(selectedTeam);
   car.name = 'Coche del jugador';
   scene.add(car);
   resetCar();
@@ -583,7 +632,7 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
   }
   keys[key] = true;
-  if (key === 'r') resetCar();
+  if (key === 'r' && !event.repeat) resetCar();
 });
 
 window.addEventListener('keyup', (event) => {
@@ -596,31 +645,52 @@ window.addEventListener('blur', () => {
 // Vector vertical compartido; debe existir antes de la primera llamada a resetCar().
 const worldUp = new THREE.Vector3(0, 1, 0);
 
+const lengthM = curve.getLength();
+const raceInfo = document.querySelector('#raceInfo');
+const laps = 3;
+const map = document.querySelector('#map').getContext('2d');
+const path = new Path2D();
+const project = p => [190 + .23*(p.x+110) - .23*(p.z-295), 110 + .23*(p.x+110) + .23*(p.z-295)];
+for(const p of curve.getSpacedPoints(800)) path.lineTo(...project(p));
+function drawMap(){
+  map.clearRect(0,0,400,200);
+  map.lineJoin='round';
+  for(const [color,width] of [['#071019',13],['#eee',6]]){
+    map.strokeStyle=color; map.lineWidth=width; map.stroke(path);
+  }
+  function dot(p,r,color){
+    map.beginPath(); map.arc(...project(p),r,0,Math.PI*2);
+    map.fillStyle=color; map.fill(); map.lineWidth=2; map.strokeStyle='#121723'; map.stroke();
+  }
+  dot(curve.getPointAt(0),7,'#ffcb42');
+  for(const rival of rivalesIA) dot(rival.auto.position,4,'#57dfff');
+  dot(car.position,10,'#ff274b');
+}
+function formatTime(seconds){
+  const ms = Math.floor(seconds*1000);
+  return Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')+'.'+String(ms%1000).padStart(3,'0');
+}
+function place(auto, meters, lane){
+  const t = (meters / lengthM % 1 + 1) % 1;
+  const tangent = curve.getTangentAt(t);
+  auto.position.copy(curve.getPointAt(t)).addScaledVector(new THREE.Vector3(tangent.z,0,-tangent.x).normalize(),lane);
+  auto.position.y += TRACK_SURFACE_OFFSET;
+  const yaw = Math.atan2(-tangent.x,-tangent.z);
+  applyTrackOrientation(auto,t,yaw);
+  return yaw;
+}
 function resetCar() {
-  const point = curve.getPointAt(0.015);
-  const tangent = curve.getTangentAt(0.015);
-  // La raíz del monoplaza se coloca a la altura de la superficie real
-  // del asfalto. Las ruedas tienen radio 0.43 y su parte inferior coincide
-  // con el origen local del coche.
-  car.position.set(point.x, point.y + TRACK_SURFACE_OFFSET, point.z);
-  state.yaw = Math.atan2(-tangent.x, -tangent.z);
-  state.speed = 0;
-  state.steer = 0;
-  applyTrackOrientation(car, 0.015, state.yaw);
-  rivalesIA.forEach((rival, indice) => {
-    rival.progreso = 0.015 + (indice + 1) * (14 / curve.getLength());
-    const punto = curve.getPointAt(rival.progreso % 1);
-    const tangente = curve.getTangentAt(rival.progreso % 1);
-    rival.auto.position.set(punto.x, punto.y + TRACK_SURFACE_OFFSET, punto.z);
-    const rivalYaw = Math.atan2(-tangente.x, -tangente.z);
-    applyTrackOrientation(rival.auto, rival.progreso % 1, rivalYaw);
+  car.userData.bankAngle = 0;
+  Object.assign(state,{yaw:place(car,-144,2.4), speed:0, steer:0, turbo:100, meters:-144,
+    lastT:1-144/lengthM, lap:0, time:0, best:Infinity, finished:false, running:false});
+  rivalesIA.forEach((r,i)=>{
+    r.meters = -14*(1+Math.floor(i/2)) + (i%2 ? -4 : 4);
+    r.velocidad=0;
+    place(r.auto,r.meters,r.lane);
   });
 }
 resetCar();
-
 const clock = new THREE.Clock();
-const followPosition = new THREE.Vector3();
-const lookPosition = new THREE.Vector3();
 const cockpitCameraPosition = new THREE.Vector3();
 const cockpitLookPosition = new THREE.Vector3();
 const cockpitCameraUp = new THREE.Vector3(0, 1, 0);
@@ -648,34 +718,30 @@ function applyTrackOrientation(auto, t, yaw, bank = 0) {
   );
 }
 
-function animateWheels(auto, speed, steering = 0) {
-  const allWheels = [
-    ...auto.userData.ruedasDelanteras,
-    ...auto.userData.ruedasTraseras
-  ];
-
-  for (const wheel of allWheels) {
-    wheel.userData.neumatico.rotation.x -= speed * clock.getDelta() * 0;
-  }
-
-  // La rotación usa el delta recibido por el bucle principal.
-  for (const wheel of auto.userData.ruedasDelanteras) {
-    wheel.rotation.y = steering;
-  }
+// Velocidades de referencia a partir de la curvatura, con frenada anticipada.
+const paceTable = Array.from({length:3337},(_,m)=>{
+  const angle = curve.getTangentAt((m+3331)%3337/3337).angleTo(curve.getTangentAt((m+6)%3337/3337));
+  return Math.min(72,Math.sqrt(12*21/Math.max(.001,angle)));
+});
+for(let i=6673;i>=0;i--){
+  const k=i%3337;
+  paceTable[k]=Math.min(paceTable[k],Math.sqrt(paceTable[(k+1)%3337]**2+44));
 }
 
 function update(dt) {
+  if (menu.style.display !== 'none' || state.finished) dt=0;
   const forward = keys.w || keys.arrowup;
+  if(dt && forward) state.running=true;
+  if(!state.running) dt=0;
+  monacoTrack.redLampMaterial.emissiveIntensity = state.running ? 0 : 2.8;
   const backward = keys.s || keys.arrowdown;
-  const left = keys.a || keys.arrowleft;
-  const right = keys.d || keys.arrowright;
-  const turboActive = Boolean(keys[' '] && state.turbo > 0);
+  const left = Boolean(keys.a || keys.arrowleft);
+  const right = Boolean(keys.d || keys.arrowright);
+  const turboActive = Boolean(forward && keys[' '] && state.turbo > 0 && dt);
 
-  // FÍSICA DE CONDUCCIÓN: aceleración, frenada, resistencia y dirección tipo F1.
-  // Se conservan las velocidades/unidades actuales para no alterar la escala del circuito.
-  const maxSpeed = turboActive ? 48 : 34;
+  const maxSpeed = 87;
   const maxReverseSpeed = 8;
-  const engineAcceleration = turboActive ? 25 : 17;
+  const engineAcceleration = (turboActive ? 14 : 11.5) - 0.00175 * state.speed ** 2;
   const brakeDeceleration = 31;
 
   // Acelerar y frenar a la vez aplica freno, como en un monoplaza real.
@@ -689,7 +755,7 @@ function update(dt) {
     state.speed -= (state.speed > 0 ? brakeDeceleration : 10) * dt;
   } else {
     // Resistencia aerodinámica (crece con la velocidad) y rodadura.
-    const drag = 0.0019 * state.speed * Math.abs(state.speed) + 0.42 * state.speed;
+    const drag = 0.0019 * state.speed * Math.abs(state.speed) + 0.052 * state.speed;
     state.speed -= drag * dt;
     if (Math.abs(state.speed) < 0.08) state.speed = 0;
   }
@@ -700,9 +766,9 @@ function update(dt) {
 
   // Dirección progresiva: más ángulo a baja velocidad y menos a alta velocidad.
   const targetSteer = left === right ? 0 : (left ? 1 : -1);
-  state.steer = THREE.MathUtils.damp(state.steer, targetSteer, 6.5, dt);
+  state.steer = THREE.MathUtils.damp(state.steer, targetSteer, 10, dt);
   const speedFactor = THREE.MathUtils.clamp(Math.abs(state.speed) / maxSpeed, 0, 1);
-  const maxFrontWheelAngle = THREE.MathUtils.lerp(0.46, 0.14, speedFactor);
+  const maxFrontWheelAngle = Math.min(0.55, Math.atan(3.55 * (23 + 0.004 * state.speed ** 2) / Math.max(1, state.speed ** 2)));
   const frontWheelAngle = state.steer * maxFrontWheelAngle;
 
   // Modelo bicicleta: la velocidad y el ángulo de las ruedas delanteras
@@ -714,29 +780,45 @@ function update(dt) {
   }
 
   const direction = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
-  const previousCarPosition = car.position.clone();
+
+  const previous = car.position.clone();
   car.position.addScaledVector(direction, state.speed * dt);
+  // Impide que el morro y la cámara entren en otro monoplaza.
+  for (const rival of rivalesIA) {
+    if (car.position.distanceToSquared(rival.auto.position)>49) continue;
+    const local = car.position.clone().sub(rival.auto.position).applyQuaternion(rival.auto.quaternion.clone().invert());
+    if (Math.abs(local.x)<2.25 && Math.abs(local.z)<6.4 &&
+        car.position.distanceToSquared(rival.auto.position)<previous.distanceToSquared(rival.auto.position)) {
+      car.position.copy(previous);
+      state.speed = Math.min(Math.max(0,state.speed),rival.velocidad);
+      break;
+    }
+  }
   // Consulta de pista de alta resolución (1800 segmentos precalculados).
   // Evita el muestreo grueso de 240 puntos que provocaba saltos verticales
   // y usa la misma referencia geométrica que el sistema de colisiones.
   let nearestTrack = monacoTrack.getNearestTrackPoint(car.position);
+  const limit = monacoTrack.halfWidth - 1.16;
+  if (nearestTrack.distance > limit) {
+    const side = Math.sign(nearestTrack.lateralDistance);
+    car.position.copy(nearestTrack.point).addScaledVector(nearestTrack.lateral,side*(limit-.15));
+    const tangent = nearestTrack.tangent;
+    const heading = Math.atan2(-tangent.x,-tangent.z);
+    state.yaw = heading + (direction.dot(tangent)<0 ? Math.PI : 0);
+    state.speed *= .55;
+    state.steer = 0;
+  }
   const nearestT = nearestTrack.t;
-  const collisionPoint = nearestTrack.point;
-  const lateralDistance = nearestTrack.lateralDistance;
-
-  // El asfalto tiene +0.035 en sus vértices y +0.15 en la malla completa.
-  // La raíz del coche coincide con la parte inferior de los neumáticos.
-  const carHalfWidth = 1.05;
-  const guardrailInnerEdge = monacoTrack.halfWidth + 2.28;
-  const outsideBarrier = Math.abs(lateralDistance) + carHalfWidth > guardrailInnerEdge;
-  if (monacoTrack.isOutsideBarrier(car.position, carHalfWidth) ||
-      outsideBarrier ||
-      nearestTrack.distance > guardrailInnerEdge) {
-    car.position.x = previousCarPosition.x;
-    car.position.z = previousCarPosition.z;
-    state.speed *= -0.18;
-    state.steer *= 0.35;
-    nearestTrack = monacoTrack.getNearestTrackPoint(car.position);
+  if(dt){
+    const diff = nearestT - state.lastT;
+    state.meters += (diff - Math.round(diff))*lengthM;
+    state.lastT = nearestT;
+    state.time += dt;
+    if(state.meters >= state.lap*lengthM){
+      if(state.lap) state.best = Math.min(state.best,state.time);
+      if(state.lap === laps) state.finished = true;
+      else {state.lap++; state.time=0;}
+    }
   }
 
   // Ajuste vertical continuo en cada frame: las ruedas permanecen apoyadas
@@ -762,15 +844,22 @@ function update(dt) {
   for (const wheel of car.userData.ruedasDelanteras) wheel.rotation.y = frontWheelAngle;
 
   // Los 19 rivales recorren la pista y animan sus neumáticos.
-  for (const rival of rivalesIA) {
-    rival.progreso = (rival.progreso + (rival.velocidad * rival.variacion * dt) / curve.getLength()) % 1;
-    const punto = curve.getPointAt(rival.progreso);
-    const tangente = curve.getTangentAt(rival.progreso);
-    rival.auto.position.set(punto.x, punto.y + TRACK_SURFACE_OFFSET, punto.z);
-    const rivalYaw = Math.atan2(-tangente.x, -tangente.z);
-    applyTrackOrientation(rival.auto, rival.progreso, rivalYaw);
+  for (const [index,rival] of rivalesIA.entries()) {
+    const target = paceTable[Math.floor((rival.meters % 3337 + 3337) % 3337)] * rival.pace;
+    rival.velocidad = Math.min(target,rival.velocidad + 9*dt);
+    const leader = rivalesIA[index-2];
+    let clearance = leader ? leader.meters-rival.meters-7 : Infinity;
+    const gap = (state.meters - rival.meters + 4*lengthM) % lengthM;
+    if (gap < 25 && Math.abs(nearestTrack.lateralDistance-rival.lane)<2.4) {
+      clearance = Math.min(clearance,gap-7);
+    }
+    if(dt) rival.velocidad = Math.min(rival.velocidad,Math.max(0,clearance/dt));
+    rival.meters += rival.velocidad * dt;
+    place(rival.auto,rival.meters,rival.lane);
+    const d = rival.auto.position.distanceToSquared(car.position);
+    rival.auto.visible = d < 240**2;
     for (const wheel of [...rival.auto.userData.ruedasDelanteras, ...rival.auto.userData.ruedasTraseras]) {
-      wheel.userData.neumatico.rotation.x -= rival.velocidad * rival.variacion * dt / rival.auto.userData.radioRueda;
+      wheel.userData.neumatico.rotation.x -= rival.velocidad * dt / rival.auto.userData.radioRueda;
     }
   }
 
@@ -778,18 +867,25 @@ function update(dt) {
 
   const kmh = Math.round(Math.abs(state.speed) * 3.6);
   speedElement.innerHTML = kmh + ' <span>KM/H</span>';
-  const gear = kmh < 3 ? 'N' : String(Math.min(8, Math.floor(kmh / 45) + 1));
-  gearElement.textContent = 'MARCHA ' + (state.speed < -0.5 ? 'R' : gear) +
-    ' · ' + (turboActive ? 'DRS ACTIVO' : 'ARCADE');
+  const gear = kmh < 3 ? 'N' : String(Math.min(8, Math.floor(kmh / 40) + 1));
+  const selectedGear = state.speed < -.5 ? 'R' : gear;
+  gearElement.textContent = 'MARCHA ' + selectedGear + (turboActive ? ' · DRS' : '');
+  car.userData.steering.rotation.z = state.steer * 1.4;
+  car.userData.display(kmh,selectedGear);
   turboBar.style.width = state.turbo + '%';
-  const raceInfo = document.querySelector('#raceInfo');
-  if (raceInfo) raceInfo.textContent = 'PARRILLA · 20 PILOTOS · 19 IA';
+  const rank = 1 + rivalesIA.filter(r=>r.meters > state.meters).length;
+  const label = state.finished ? 'META' : state.lap ? 'VUELTA '+state.lap+' / '+laps : 'SALIDA';
+  raceInfo.textContent = 'P'+rank+' / 20    '+label+'    '+formatTime(state.time) +
+    (isFinite(state.best) ? '\nMEJOR   '+formatTime(state.best) : '');
+  drawMap();
+  sun.target.position.copy(car.position);
+  sun.position.copy(car.position).add(new THREE.Vector3(-35,55,25));
 
   // Cámara onboard: situada delante del piloto, dentro del cockpit,
   // siguiendo la orientación y la inclinación real del monoplaza.
-  cockpitCameraPosition.set(0, 1.43, -0.96);
+  cockpitCameraPosition.set(0, 1.245, -0.64);
   car.localToWorld(cockpitCameraPosition);
-  cockpitLookPosition.set(0, 1.30, -42);
+  cockpitLookPosition.set(0, 0.25, -42);
   car.localToWorld(cockpitLookPosition);
   cockpitCameraUp.set(0, 1, 0).applyQuaternion(car.quaternion).normalize();
   // La cámara queda fijada al cockpit en cada frame. El suavizado en
@@ -818,3 +914,4 @@ window.addEventListener('resize', () => {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   composer.setSize(window.innerWidth, window.innerHeight);
 });
+
