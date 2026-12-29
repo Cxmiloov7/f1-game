@@ -547,79 +547,131 @@ export function createMonacoTrack(scene) {
   group.add(garages);
   addYachts(group, berths, scale, portWaterHeight);
 
-  // Fachada procedural mediterránea con ventanas y balcones.
-  const architectureCanvas = document.createElement('canvas');
-  architectureCanvas.width = 512;
-  architectureCanvas.height = 512;
-  const architectureCtx = architectureCanvas.getContext('2d');
-  architectureCtx.fillStyle = '#f5f1e9';
-  architectureCtx.fillRect(0, 0, 512, 512);
-  for (let row = 0; row < 6; row++) {
-    for (let col = 0; col < 5; col++) {
-      const x = 25 + col * 98;
-      const y = 18 + row * 142;
-      architectureCtx.fillStyle = '#9b795b';
-      architectureCtx.fillRect(x - 5, y - 5, 65, 63);
-      architectureCtx.fillStyle = '#354e60';
-      architectureCtx.fillRect(x, y, 55, 52);
-      // Ventanas con algunas luces cálidas encendidas.
-      const lit = ((row * 5 + col * 3) % 4) === 0;
-      architectureCtx.fillStyle = lit ? '#ffd78a' : 'rgba(174,214,230,0.58)';
-      architectureCtx.fillRect(x + 4, y + 4, 21, 19);
-      architectureCtx.fillStyle = lit && col % 2 ? '#f7c46b' : 'rgba(174,214,230,0.58)';
-      architectureCtx.fillRect(x + 30, y + 4, 21, 19);
-      architectureCtx.fillStyle = '#e9d8bd';
-      architectureCtx.fillRect(x + 26, y, 4, 52);
-      architectureCtx.fillRect(x, y + 25, 55, 4);
-      // Persianas laterales y repisas de piedra.
-      architectureCtx.fillStyle = '#9a7655';
-      architectureCtx.fillRect(x - 5, y + 1, 5, 25);
-      architectureCtx.fillRect(x + 55, y + 1, 5, 25);
-      architectureCtx.fillStyle = '#fffaf1';
-      architectureCtx.fillRect(x - 7, y + 52, 69, 5);
-      // Barandilla metálica del balcón.
-      architectureCtx.fillStyle = '#4c5150';
-      architectureCtx.fillRect(x - 7, y + 58, 69, 3);
-      for (let rail = 0; rail < 8; rail++) {
-        architectureCtx.fillRect(x - 6 + rail * 9, y + 56, 1.5, 8);
+  // Carpintería, terrazas y cornisas en coordenadas locales de cada fachada.
+  // Un lote de piezas por sector y nivel de detalle, sin objetos por ventana.
+  const districts=new Map();
+  const balconyCube=new THREE.BoxGeometry();
+  const trimMaterial=new THREE.MeshLambertMaterial();
+  const rail=0x324351, stone=0xfff9ec;
+  function facade(a,b,sign,base,top,bottom,id,j,batch,tint){
+    const length=a.distanceTo(b);
+    if(length<.01) return;
+    const dx=(b.x-a.x)/length,dz=(b.y-a.y)/length;
+    const nx=sign*dz,nz=-sign*dx;
+    const mid=a.clone().lerp(b,.5);
+    const near=nearestEnvironmentSample(mid.x,mid.y);
+    const facing=(near.sample.center.x-mid.x)*nx+(near.sample.center.z-mid.y)*nz;
+    const street=near.distance<65 && facing>-.2 && length>2.6;
+    const zone=Math.floor(mid.x/48)+'_'+Math.floor(mid.y/48);
+    const yaw=Math.atan2(nx,nz);
+    function box(x,y,z,w,h,d,color,fine=false,tilt=0){
+      const key=zone+(fine?'_fine':'_main');
+      if(!districts.has(key)) districts.set(key,[]);
+      districts.get(key).push(a.x+dx*x+nx*z,y,a.y+dz*x+nz*z,w,h,d,yaw,tilt,color);
+    }
+    // Los paños de vidrio y los muros comparten geometría por barrio.
+    function panel(x,y,w,h,offset,color){
+      const x0=a.x+dx*x+nx*offset,z0=a.y+dz*x+nz*offset;
+      const x1=x0+dx*w,z1=z0+dz*w;
+      batch.v.push(x0,y,z0,x1,y,z1,x1,y+h,z1,x1,y+h,z1,x0,y+h,z0,x0,y,z0);
+      for(let k=0;k<6;k++) batch.colors.push(color.r,color.g,color.b);
+    }
+    panel(0,bottom,length,top-bottom,0,tint);
+    if(length<1.65) return;
+    const floors=Math.max(1,Math.round((top-base)/3.4));
+    const rise=(top-base)/floors;
+    const bays=Math.max(1,Math.round(length/3.55)),span=length/bays;
+    const modern=id%3===0 && length>6;
+    const shutter=[0x406e68,0x526b7a,0x688073,0x806150][id%4];
+    if(street){
+      box(length/2,top-.13,.16,length+.22,.28,.62,stone);
+      box(length/2,top+.24,-.04,length,.5,.18,0xe2d7c4);
+      box(length/2,top-.4,.09,length,.13,.32,0xcfc3af);
+      // Pérgolas retranqueadas en las azoteas de los bloques modernos.
+      if(modern && length>11 && floors>=4){
+        const run=Math.min(10,length*.65);
+        for(const end of [-1,1]){
+          for(const z of [-.42,-2.35]) box(length/2+end*run/2,top+1.22,z,.14,2.44,.14,stone);
+        }
+        box(length/2,top+2.46,-1.36,run+.6,.16,2.64,stone);
       }
-      architectureCtx.fillStyle = '#81664f';
-      architectureCtx.fillRect(x - 8, y + 65, 71, 4);
+    }
+    for(let r=0;r<floors;r++){
+      const y=base+r*rise;
+      const terrace=street && r>0 && modern;
+      if(terrace){
+        box(length/2,y-.09,.67,length-.18,.21,1.4,stone);
+        box(length/2,y+.48,1.29,length-.24,.86,.065,0x688ea1);
+        box(length/2,y+.94,1.29,length-.2,.065,.09,rail);
+      }
+      for(let c=0;c<bays;c++){
+        const x=(c+.5)*span,seed=id*53+j*7+r*13+c*23;
+        const balcony=street && r>0 && !modern && (c+id)%4!==2;
+        const w=span*(modern ? .76 : .49),sill=(r===0||modern||balcony) ? .06 : .69;
+        const h=rise*.81-sill;
+        if(h<.35) continue;
+        panel(x-w/2-.075,y+sill-.07,w+.15,h+.15,.035,frameColor);
+        panel(x-w/2,y+sill,w,h,.065,glazing[seed%glazing.length]);
+        if(!street) continue;
+        box(x,y+sill+h/2,.107,.067,h,.095,stone,true);
+        box(x,y+sill+h+.14,.12,w+.34,.16,.28,stone,true);
+        if(!modern && r>0){
+          for(const side of [-1,1]){
+            box(x+side*(w/2+.25),y+sill+h/2,.117,.34,h,.13,shutter,true);
+          }
+        }
+        if(balcony){
+          const width=Math.min(span-.36,w+.96);
+          box(x,y-.085,.52,width,.19,1.13,stone);
+          box(x,y+.93,1,width-.05,.07,.075,rail);
+          box(x,y+.14,1,width-.05,.05,.05,rail);
+          for(const side of [-1,1]){
+            const end=x+side*(width/2-.055);
+            box(end,y+.93,.51,.065,.07,1,rail);
+            box(end,y+.47,1,.065,.94,.065,rail);
+            box(end,y+.47,.53,.04,.9,.04,rail,true);
+            box(end-side*.24,y-.26,.26,.17,.38,.55,0xd6c8b3,true);
+          }
+          for(let k=1;k<9;k++) box(x+(k/8-0.5)*(width-.11),y+.52,1,.033,.8,.035,rail,true);
+        }else if(terrace){
+          box(x-span*.5+.13,y+.47,1.29,.058,.94,.08,rail);
+        }else if(r>0){
+          box(x,y+sill-.09,.13,w+.38,.16,.33,stone);
+        }
+        if((balcony||terrace) && seed%5===1){
+          const z=terrace?1.42:1.12;
+          box(x,y+.78,z,1.04,.32,.32,0xb96443,true);
+          box(x,y+1.02,z,1.15,.27,.41,seed%2?0x447e40:0x37603b,true);
+          for(const side of [-1,1]) box(x+side*.29,y+1.18,z,.24,.14,.23,seed%3?0xe44d68:0xfff8ee,true);
+        }
+        if((r===0 && id%3!==2 && near.distance>halfWidthAt(near.sample.u)+1.8) || (r>0 && seed%11===0)){
+          const fabric=[0x9e3032,0xe2bd79,0x236459,0x425e8a][id%4];
+          box(x,y+rise*.81-.08,.61,span-.18,.085,1.23,fabric,false,.29);
+          box(x,y+rise*.81-.33,1.18,span-.18,.18,.075,fabric);
+        }
+      }
     }
   }
-  const architectureTexture = new THREE.CanvasTexture(architectureCanvas);
-  architectureTexture.colorSpace = THREE.SRGBColorSpace;
-  architectureTexture.wrapS = architectureTexture.wrapT = THREE.RepeatWrapping;
-  architectureTexture.anisotropy = 4;
-
-  // Lotes de fachadas y cubiertas por barrio. Las coordenadas UV se miden
-  // sobre la pared para mantener el tamaño de cada ventana entre edificios.
+  const glazing=[0x436276,0x627e91,0x385367,0x8b9fad,0x4d6475,0x627887,0x344453].map(v=>new THREE.Color(v));
+  const frameColor=new THREE.Color(0x263845);
   const blocks = new Map();
   const occluderBoxes = [];
   const palette = [0xfffcf6,0xfae3ce,0xecc4b2,0xffefda,0xf5f5f3];
-  const walls = new THREE.MeshStandardMaterial({map:architectureTexture,vertexColors:true,side:THREE.DoubleSide});
+  const walls = new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide});
   const roofs = new THREE.MeshStandardMaterial({color:0xb49982,side:THREE.DoubleSide});
   for (const [id,[height,ring,inside]] of footprints.entries()) {
     const pts = outline(ring);
     const center = new THREE.Box2().setFromPoints(pts).getCenter(new THREE.Vector2());
     const key = Math.floor(center.x/95) + '_' + Math.floor(center.y/95);
-    if (!blocks.has(key)) blocks.set(key,{v:[],uv:[],colors:[],roof:[]});
+    if (!blocks.has(key)) blocks.set(key,{v:[],colors:[],roof:[]});
     const batch = blocks.get(key);
     const base = nearestEnvironmentSample(center.x,center.y).sample.center.y;
     const top = base + (height || 14 + (id*7)%19);
     const bottom = Math.min(base-5,...pts.map(p=>nearestEnvironmentSample(p.x,p.y).sample.center.y-2));
     const tint = new THREE.Color(palette[id%palette.length]);
-    let u=0;
-    for (let j=0;j<pts.length;j++){
-      const a=pts[j], b=pts[(j+1)%pts.length];
-      const next=u+a.distanceTo(b)/16, v=(top-bottom)/13;
-      for(const [p,y,s,t] of [[a,bottom,u,0],[b,bottom,next,0],[b,top,next,v],
-        [b,top,next,v],[a,top,u,v],[a,bottom,u,0]]){
-        batch.v.push(p.x,y,p.y);
-        batch.uv.push(s,t);
-        batch.colors.push(tint.r,tint.g,tint.b);
-      }
-      u=next;
+    const sign=THREE.ShapeUtils.isClockWise(pts)?-1:1;
+    for(let j=0;j<pts.length;j++){
+      facade(pts[j],pts[(j+1)%pts.length],sign,base,top,bottom,id,j,batch,tint);
     }
     for(const triangle of THREE.ShapeUtils.triangulateShape(pts,[])){
       for(const i of triangle) batch.roof.push(pts[i].x,top,pts[i].y);
@@ -636,7 +688,6 @@ export function createMonacoTrack(scene) {
       const geo=new THREE.BufferGeometry();
       geo.setAttribute('position',new THREE.Float32BufferAttribute(isRoof?b.roof:b.v,3));
       if(!isRoof){
-        geo.setAttribute('uv',new THREE.Float32BufferAttribute(b.uv,2));
         geo.setAttribute('color',new THREE.Float32BufferAttribute(b.colors,3));
       }
       geo.computeVertexNormals();
@@ -647,6 +698,26 @@ export function createMonacoTrack(scene) {
     }
   }
 
+  for(const [key,data] of districts){
+    const fine=key.endsWith('_fine');
+    const mesh=new THREE.InstancedMesh(balconyCube,trimMaterial,data.length/9);
+    const piece=new THREE.Object3D(),color=new THREE.Color();
+    for(let i=0;i<data.length;i+=9){
+      piece.position.fromArray(data,i);
+      piece.scale.fromArray(data,i+3);
+      piece.rotation.set(data[i+7],data[i+6],0,'YXZ');
+      piece.updateMatrix();
+      mesh.setMatrixAt(i/9,piece.matrix);
+      mesh.setColorAt(i/9,color.setHex(data[i+8]));
+    }
+    mesh.name='Balcons_'+key;
+    mesh.userData.maxDistance=fine?72:185;
+    mesh.castShadow=!fine;
+    mesh.computeBoundingBox();
+    mesh.computeBoundingSphere();
+    group.add(mesh);
+  }
+  districts.clear();
   function buildingCandidateIsSafe(x, z, width, depth, yaw) {
     const c = Math.cos(yaw), s = Math.sin(yaw);
     if(atSea(x,z)) return false;
@@ -1230,6 +1301,7 @@ function partitionCircuit(root, road, terrain) {
 
   for (const source of [...root.children]) {
     const cells = new Map();
+    if(source.userData.maxDistance) continue;
     const indexed = source === road || source === terrain;
     if (indexed) {
       const { index, attributes } = source.geometry;
@@ -1334,7 +1406,9 @@ function createOcclusionTest(root,occluderBoxes) {
     const local = geometry.boundingBox;
     const bounds = new THREE.Box3();
     const parts = [];
-    if (mesh.isInstancedMesh) {
+    if(mesh.isInstancedMesh && mesh.userData.maxDistance && mesh.boundingBox){
+      bounds.copy(mesh.boundingBox).applyMatrix4(mesh.matrixWorld);
+    } else if (mesh.isInstancedMesh) {
       for (let i = 0; i < mesh.count; i++) {
         mesh.getMatrixAt(i, world);
         world.premultiply(mesh.matrixWorld);
