@@ -727,6 +727,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   // Carpintería, terrazas y cornisas en coordenadas locales de cada fachada.
   // Un lote de piezas por sector y nivel de detalle, sin objetos por ventana.
   const districts=new Map();
+  const balconyFans=[];
   const balconyCube=new THREE.BoxGeometry();
   const trimMaterial=new THREE.MeshStandardMaterial({...surface('plaster'),envMapIntensity:.32});
   const finishes={
@@ -876,6 +877,17 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
           box(x-span*.5+.13,y+.47,1.29,.058,.94,.08,rail);
         }else if(r>0){
           box(x,y+sill-.09,.13,w+.38,.16,.33,stone);
+        }
+        if((balcony||terrace) && near.distance<42 && facing>0 && r<=6 &&
+           span>2.12 && seed%5!==1 && seed%7!==0){
+          const depth=terrace ? .84 : .58;
+          const pair=span>2.95 && seed%3!==0;
+          for(const shift of pair?[-.39,.39]:[0]){
+            const position=new THREE.Vector3(a.x+dx*(x+shift)+nx*depth,y+.012,a.y+dz*(x+shift)+nz*depth);
+            const closest=nearestEnvironmentSample(position.x,position.z);
+            if(closest.distance<halfWidthAt(closest.sample.u)+.6) continue;
+            balconyFans.push({position,yaw,flag:shift>=0 && seed%4===0 && seed%11!==0 && rise>2.84});
+          }
         }
         if((balcony||terrace) && seed%5===1){
           const z=terrace?1.42:1.12;
@@ -1354,7 +1366,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
       }
     }
   }
-  addGrandstands(group,stands.concat(terraces));
+
   // Mantener libres la vía de boxes, la salida, las fachadas y el agua.
   for(let m=42;m<3030;m+=12+foliageRandom()*7){
     if((m>1605&&m<1920)||(m>2490&&m<3030)) continue;
@@ -1388,6 +1400,31 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     const p=trees[i];
     if(mediaSites.some(({center:c})=>Math.hypot(c.x-p.x,c.z-p.z)<8)) trees.splice(i,1);
   }
+  // Grupos de aficionados a pie tras la valla, dejando huecos de paso.
+  const pavementFans=[];
+  let crowdSeed=1289;
+  const sampleFan=()=>((crowdSeed=Math.imul(crowdSeed,1664525)+1013904223>>>0)/4294967296);
+  for(const side of [-1,1]){
+    for(let m=4;m<3334;m+=.97){
+      if((m>1505&&m<1925)||m%23>17||sampleFan()<.19) continue;
+      const f=getFrameAtDistance(m/3337);
+      const p=f.center.clone().addScaledVector(f.lateral,side*(f.width+2.16+sampleFan()*.36));
+      const ground=terrainY(p.x,p.z);
+      if(Math.abs(ground-p.y)>.76 || !freeSite(p,.41) ||
+         poolBounds.distanceToPoint(testPoint.set(p.x,p.z))<1 ||
+         garageBounds.distanceToPoint(p)<1 || pitSamples.some(q=>q.distanceToSquared(p)<20) ||
+         mediaSites.some(q=>q.center.distanceToSquared(p)<30) ||
+         stands.some(q=>q.center.distanceToSquared(p)<34) ||
+         garden.some(q=>Math.hypot(p.x-q.x,p.z-q.z)<q.radius+.6) ||
+         lampCandidates.some(q=>Math.hypot(p.x-q.x,p.z-q.z)<.85) ||
+         trees.some(q=>Math.abs(p.x-q.x)<1 && Math.hypot(p.x-q.x,p.z-q.z)<.95)) continue;
+      p.y=ground;
+      if(pavementFans.slice(-6).some(q=>p.distanceToSquared(q.position)<.78**2)) continue;
+      pavementFans.push({position:p,yaw:Math.atan2(-side*f.lateral.x,-side*f.lateral.z),
+        flag:sampleFan()<.16});
+    }
+  }
+  addGrandstands(group,stands.concat(terraces),balconyFans,pavementFans,waterTime);
   for(const palm of [true,false]){
     const sites=trees.filter(t=>t.palm===palm);
     if(!sites.length) continue;
@@ -2035,8 +2072,7 @@ function addYachts(group, berths, mapScale, waterY) {
 }
 
 // Colores de camiseta por instancia, piel y postura independientes de la camiseta.
-function addGrandstands(root,stands){
-  if(!stands.length) return;
+function addGrandstands(root,stands,balconyFans,pavementFans,clock){
   let seed=713;
   const rand=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296);
   const shirts=[0xe51a27,0xffffff,0x163269,0xff8210,0x03968f,0x2666c2,0xffcc34,0x252633,0xf6ece0];
@@ -2093,6 +2129,19 @@ function addGrandstands(root,stands){
   };
   const steel=new THREE.MeshLambertMaterial();
   const pose=new THREE.Object3D(), tint=new THREE.Color();
+  function fanBatch(capacity){
+    const geo=new THREE.BufferGeometry();
+    geo.setIndex(model.index);
+    for(const [key,a] of Object.entries(model.attributes)) geo.setAttribute(key,a);
+    geo.boundingBox=model.boundingBox;
+    geo.boundingSphere=model.boundingSphere;
+    const style=new THREE.InstancedBufferAttribute(new Float32Array(capacity*4),4);
+    geo.setAttribute('fanStyle',style);
+    const crowd=new THREE.InstancedMesh(geo,fans,capacity);
+    crowd.name='Public_Monaco';
+    crowd.userData.maxDistance=185;
+    return crowd;
+  }
   for(const {center,yaw,terrace} of stands){
     const stand=new THREE.Group();
     stand.position.copy(center);
@@ -2105,16 +2154,8 @@ function addGrandstands(root,stands){
       pose.position.set(x,y,z); pose.scale.set(w,h,d); pose.rotation.set(0,0,0); pose.updateMatrix();
       steps.setMatrixAt(n,pose.matrix); steps.setColorAt(n++,tint.setHex(color));
     }
-    const geo=new THREE.BufferGeometry();
-    geo.setIndex(model.index);
-    for(const [key,a] of Object.entries(model.attributes)) geo.setAttribute(key,a);
-    geo.boundingBox=model.boundingBox;
-    geo.boundingSphere=model.boundingSphere;
-    const style=new THREE.InstancedBufferAttribute(new Float32Array(60*4),4);
-    geo.setAttribute('fanStyle',style);
-    const crowd=new THREE.InstancedMesh(geo,fans,60);
-    crowd.name='Public_Monaco';
-    crowd.userData.maxDistance=185;
+    const crowd=fanBatch(60);
+    const style=crowd.geometry.attributes.fanStyle;
     let count=0;
     for(let row=0;row<(terrace?2:4);row++){
       const z=(terrace ? .42 : 1.26)-.84*row, y=terrace?0:1.65+.48*row;
@@ -2147,6 +2188,91 @@ function addGrandstands(root,stands){
     steps.count=n;
     stand.add(steps,crowd);
     root.add(stand);
+  }
+  // Compartir la geometría del público de las gradas. Cada zona tiene
+  // su propio atributo de estilo para que el culling conserve las instancias.
+  const sectors=new Map();
+  for(const list of [balconyFans,pavementFans]){
+    for(const person of list){
+      const p=person.position;
+      const key=Math.floor(p.x/95)+'_'+Math.floor(p.z/95);
+      if(!sectors.has(key)) sectors.set(key,{people:[],flags:[],balconies:0});
+      const cell=sectors.get(key);
+      cell.people.push(person);
+      if(list===balconyFans) cell.balconies++;
+    }
+  }
+  // Una sola malla por sector para las telas y sus astas.
+  const cloth=new THREE.PlaneGeometry(.92,.59,12,4).translate(.46,2.15,0);
+  const pole=new THREE.CylinderGeometry(.014,.016,1.42,5).translate(0,1.75,0);
+  const flagGeo=new THREE.BufferGeometry();
+  const coords=[...cloth.attributes.position.array,...pole.attributes.position.array];
+  flagGeo.setAttribute('position',new THREE.Float32BufferAttribute(coords,3));
+  flagGeo.setIndex([...cloth.index.array,...Array.from(pole.index.array,n=>n+cloth.attributes.position.count)]);
+  flagGeo.computeBoundingBox();
+  flagGeo.boundingBox.expandByScalar(.19);
+  flagGeo.boundingSphere=flagGeo.boundingBox.getBoundingSphere(new THREE.Sphere());
+  const flagMat=new THREE.ShaderMaterial({
+    side:THREE.DoubleSide,uniforms:{time:clock},
+    vertexShader:`
+      uniform float time;
+      varying vec3 fabric;
+      varying float pattern;
+      void main(){
+        vec3 p=position;
+        float phase=instanceMatrix[3].x*.68+instanceMatrix[3].z*.31;
+        float u=p.x/.92;
+        float wave=sin(7.5*u-4.7*time+phase+p.y*1.3);
+        if(p.x>0.02){
+          p.z+=u*(.118*wave+.04*sin(15.*u-time*7.+phase));
+          p.y+=u*(.045*wave-.095);
+        }
+        fabric=vec3(u,(position.y-1.855)/.59,.86+.14*wave);
+        pattern=mod(floor(abs(phase*23.)),7.);
+        gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(p,1.);
+      }`,
+    fragmentShader:`
+      varying vec3 fabric;
+      varying float pattern;
+      void main(){
+        vec3 white=vec3(1.), red=vec3(.87,.008,.028), blue=vec3(.01,.09,.52);
+        float u=fabric.x, v=fabric.y;
+        vec3 c=v>.5?red:white;
+        if(pattern==1.) c=u<.333?blue:(u<.667?white:red);
+        if(pattern==2.) c=u<.333?vec3(.005,.37,.11):(u<.667?white:red);
+        if(pattern==3.) c=v>.5?vec3(1.,.68,.006):(v>.25?blue:red);
+        if(pattern==4.) c=v>.667?red:(v>.333?white:blue);
+        if(pattern==5.) c=abs(v-.5)<.25?vec3(1.,.63,.01):red;
+        gl_FragColor=vec4(u<.019?vec3(.22):c*fabric.z,1.);
+        #include <colorspace_fragment>
+      }`
+  });
+  for(const [key,{people,flags,balconies}] of sectors){
+    const crowd=fanBatch(people.length);
+    crowd.name='Public_Rue_'+key;
+    crowd.userData.balconies=balconies;
+    crowd.userData.maxDistance=145;
+    people.forEach(({position,yaw,flag},i)=>{
+      const h=.92+rand()*.16;
+      pose.position.copy(position);
+      pose.scale.set(.92+rand()*.14,h,h);
+      pose.rotation.set(0,yaw+(rand()-.5)*.48,0);
+      pose.updateMatrix();
+      crowd.setMatrixAt(i,pose.matrix);
+      crowd.setColorAt(i,tint.setHex(shirts[Math.floor(rand()*shirts.length)]));
+      const skin=skins[Math.floor(rand()*skins.length)];
+      crowd.geometry.attributes.fanStyle.setXYZW(i,skin.r,skin.g,skin.b,flag||rand()<.25?1:rand()<.4?-1:0);
+      if(flag) flags.push(pose.matrix.clone().multiply(new THREE.Matrix4().makeTranslation(.415,0,.035)));
+    });
+    crowd.computeBoundingBox();
+    root.add(crowd);
+    if(!flags.length) continue;
+    const waving=new THREE.InstancedMesh(flagGeo,flagMat,flags.length);
+    waving.name='Drapeaux_'+key;
+    waving.userData.maxDistance=145;
+    flags.forEach((matrix,i)=>waving.setMatrixAt(i,matrix));
+    waving.computeBoundingBox();
+    root.add(waving);
   }
 }
 
