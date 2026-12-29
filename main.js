@@ -1,3 +1,4 @@
+import { createRaceAudio } from './raceAudio.js';
 import * as THREE from 'three';
 import { crearAutoF1 } from './autoF1.js';
 import { createMonacoTrack } from './monacoTrack.js';
@@ -608,11 +609,45 @@ const rivalesIA = equiposIA.map((equipo, indice) => {
 });
 
 
+const soundButton=document.querySelector('#sound');
+let audioContext, raceAudio, muted=false;
+function refreshVolume() {
+  raceAudio?.volume(!muted && !document.hidden && document.hasFocus());
+  soundButton.textContent=muted ? 'SONIDO OFF · M' : 'SONIDO ON · M';
+  soundButton.setAttribute('aria-pressed',String(!muted));
+}
+function startAudio() {
+  try {
+    if (!audioContext) {
+      audioContext=new AudioContext({latencyHint:'interactive'});
+      raceAudio=createRaceAudio(audioContext);
+    }
+    audioContext.resume().catch(()=>{muted=true; refreshVolume();});
+    refreshVolume();
+  } catch (error) {
+    console.warn('Audio no disponible',error);
+    soundButton.textContent='AUDIO NO DISPONIBLE';
+    soundButton.disabled=true;
+  }
+}
+function toggleAudio() {
+  if(soundButton.disabled || soundButton.hidden) return;
+  muted=!muted;
+  if(!muted) startAudio();
+  else refreshVolume();
+}
+soundButton.addEventListener('click',toggleAudio);
+window.addEventListener('blur',refreshVolume);
+window.addEventListener('focus',refreshVolume);
+document.addEventListener('visibilitychange',refreshVolume);
+
 const menu = document.querySelector('#menu');
 const teamSelect = document.querySelector('#teamSelect');
 const driverSelect = document.querySelector('#driverSelect');
 const circuitSelect = document.querySelector('#circuitSelect');
 document.querySelector('#startRace').addEventListener('click', () => {
+  soundButton.hidden=false;
+  startAudio();
   const selectedTeam = teamSelect.value;
   const selectedDriver = driverSelect.value;
   const selectedCircuit = circuitSelect.value;
@@ -640,6 +675,7 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
   }
   keys[key] = true;
+  if (key === 'm' && !event.repeat) toggleAudio();
   if (key === 'r' && !event.repeat) resetCar();
 });
 
@@ -694,6 +730,7 @@ function place(auto, meters, lane){
   return yaw;
 }
 function resetCar() {
+  raceAudio?.reset();
   car.userData.bankAngle = 0;
   Object.assign(state,{yaw:place(car,-144,2.4), speed:0, slip:0, steer:0, turbo:100, meters:-144,
     lastT:1-144/lengthM, lap:0, time:0, best:Infinity, finished:false, running:false});
@@ -757,6 +794,7 @@ function resolveImpact(normal, depth, surfaceSpeed, restitution) {
   car.position.addScaledVector(normal, depth + 0.002);
   const closing = surfaceSpeed - velocity.dot(normal);
   if (closing <= 0) return;
+  raceAudio?.impact(closing);
   // Evita vibraciones al mantener el volante contra la valla.
   const bounce = restitution * THREE.MathUtils.smoothstep(closing, 0.4, 2.5);
   velocity.addScaledVector(normal, closing * (1 + bounce));
@@ -935,6 +973,19 @@ function updateStep(dt, renderFrame) {
   speedElement.innerHTML = kmh + ' <span>KM/H</span>';
   const gear = kmh < 3 ? 'N' : String(Math.min(8, Math.floor(kmh / 40) + 1));
   const selectedGear = state.speed < -.5 ? 'R' : gear;
+  if (raceAudio) {
+    let opponent=null;
+    for (const r of rivalesIA) {
+      const distance=car.position.distanceTo(r.auto.position);
+      if(distance>=46 || (opponent && opponent.distance<=distance)) continue;
+      const side=separation.subVectors(r.auto.position,car.position).dot(chassisRight)/Math.max(1,distance);
+      opponent={distance,side,speed:r.velocidad};
+    }
+    raceAudio.update({
+      kmh, gear:selectedGear, throttle:forward, brake:backward, boost:turboActive,
+      slip:state.slip, steer:state.steer, meters:nearestT*lengthM, opponent, finished:state.finished
+    });
+  }
   gearElement.textContent = 'MARCHA ' + selectedGear + (turboActive ? ' · DRS' : '');
   car.userData.steering.rotation.z = state.steer * 1.4;
   car.userData.display(kmh,selectedGear);

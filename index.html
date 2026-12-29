@@ -66,6 +66,11 @@
     #hud {min-width:145px; border-left:4px solid #ff334c}
     #menuPanel {border-top:4px solid #ff334c}
     @media(max-width:650px){#raceInfo{font-size:10px;right:6px}#hud{left:6px;min-width:110px;padding:8px}#status{right:6px}}
+    #sound {position:fixed;bottom:16px;right:16px;z-index:6;padding:10px 13px;
+      background:#08101bd9;border:1px solid #ffffff40;border-radius:8px;color:#fff;
+      cursor:pointer;font:bold 11px Arial;letter-spacing:.6px}
+    #sound:hover {background:#273447}
+    #sound[aria-pressed="false"] {color:#ffc0c0}
   </style>
   <script type="importmap">
     {
@@ -103,10 +108,11 @@
       <select id="circuitSelect">
         <option value="Monaco" selected>Mónaco — Circuit de Monaco</option>
       </select>
-      <p id="circuitNote">W / ↑ Acelerar · S / ↓ Frenar y reversa · A y D / ← → Girar<br>Espacio · DRS &nbsp; / &nbsp; R · Reiniciar la carrera</p>
+      <p id="circuitNote">W / ↑ Acelerar · S / ↓ Frenar y reversa · A y D / ← → Girar<br>Espacio · DRS &nbsp; / &nbsp; R · Reiniciar la carrera &nbsp; / &nbsp; M · Sonido</p>
       <button id="startRace" type="button">INICIAR CARRERA</button>
     </div>
   </section>
+  <button id="sound" type="button" hidden aria-label="Sonido del juego" aria-pressed="true">SONIDO ON · M</button>
   <div id="hud">
     <div id="speed">0 <span>KM/H</span></div>
     <div id="gear">MARCHA N</div>
