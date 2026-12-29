@@ -950,7 +950,12 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   const chicaneTowers=ring=>
     ring.every((v,i)=>i%2 ? v>=261 && v<=269 : v>=-130 && v<=-124) ||
     ring.every((v,i)=>i%2 ? v>=249 && v<=258 : v>=-177 && v<=-164);
+  // Fachadas del lado del puerto antes y después del pórtico de DHL.
+  const beauRivageGantry=ring=>
+    ring.every((v,i)=>i%2 ? v>=219 && v<=239 : v>=-183 && v<=-96) ||
+    ring.every((v,i)=>i%2 ? v>=181 && v<=216 : v>=-154 && v<=-57);
   for (const [id,[height,ring,inside]] of footprints.entries()) {
+    if(beauRivageGantry(ring)) continue;
     if(chicaneTowers(ring)) continue;
     if(clearRivage(ring)) continue;
     if(ring.every((v,i)=>i%2 ? v>=259 && v<=275 : v>=-410 && v<=-334)) continue;
