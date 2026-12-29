@@ -532,21 +532,36 @@ const TRACK_SURFACE_OFFSET = 0.185;
 
 // MONOPLAZAS
 // El piloto y el visor exteriores quedan fuera de la vista de a bordo.
-function playerCar(team) {
-  const model = crearAutoF1(team);
-  for (const name of ['casco_piloto', 'visor_casco', 'halo_pata_central', 'arco_halo', 'hueco_cockpit']) {
-    model.getObjectByName(name).visible = false;
-  }
+let exterior=false, orbit=0, elevation=.24, dragging=false;
+const view=renderer.domElement;
+view.addEventListener('pointerdown',event=>{
+  if(!exterior || event.button!==0) return;
+  view.setPointerCapture(event.pointerId);
+  dragging=true;
+});
+view.addEventListener('pointermove',event=>{
+  if(!dragging || !exterior) return;
+  orbit-=event.movementX*.009;
+  elevation=THREE.MathUtils.clamp(elevation+event.movementY*.006,.08,1.24);
+});
+view.addEventListener('lostpointercapture',()=>{dragging=false;});
+function playerCar(team,driver=1) {
+  const model = crearAutoF1(team,driver);
+  const cockpit = new THREE.Group();
+  model.add(cockpit);
+  model.userData.cockpit=cockpit;
+  model.userData.pilot.visible=false;
   const carbon = new THREE.MeshStandardMaterial({color:0x171a20, roughness:0.53});
-  const paint = model.getObjectByName('nariz_afilada').material;
+  const paint = new THREE.MeshStandardMaterial({color:model.userData.configuracion.principal,metalness:.32,roughness:.28});
   const tube = (parent, points, r, material) => {
     const path = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
     parent.add(new THREE.Mesh(new THREE.TubeGeometry(path, 40, r, 10), material));
   };
-  tube(model, [[-.49,1.29,-.66],[-.46,1.46,-.99],[0,1.54,-1.29],[.46,1.46,-.99],[.49,1.29,-.66]], .033, carbon);
-  tube(model, [[-.47,1.08,-.65],[-.4,1.01,-1.15],[0,.96,-1.42],[.4,1.01,-1.15],[.47,1.08,-.65]], .065, paint);
+  tube(cockpit, [[-.49,1.29,-.66],[-.46,1.46,-.99],[0,1.54,-1.29],[.46,1.46,-.99],[.49,1.29,-.66]], .033, carbon);
+  tube(cockpit, [[-.47,1.04,-.65],[-.41,.913,-1.1],[0,.886,-1.33],[.41,.913,-1.1],[.47,1.04,-.65]], .036, paint);
   const wheel = new THREE.Group();
-  model.add(wheel);
+  cockpit.add(wheel);
+  cockpit.position.y=-.155;
   model.userData.steering = wheel;
   wheel.position.set(0,1.015,-1.10);
   const plate = new THREE.Mesh(new THREE.BoxGeometry(.308,.132,.045),carbon);
@@ -558,6 +573,18 @@ function playerCar(team) {
       button.position.set(side*(.099+i*.021),.024-i*.024,.025);
       button.rotation.x = Math.PI/2;
       wheel.add(button);
+    }
+  }
+  for(const side of [-1,1]){
+    const knob=new THREE.Mesh(new THREE.CylinderGeometry(.016,.016,.012,12),new THREE.MeshStandardMaterial({color:0x252c36,metalness:.38}));
+    knob.position.set(side*.112,-.047,.027);knob.rotation.x=Math.PI/2;
+    wheel.add(knob);
+    const mark=new THREE.Mesh(new THREE.BoxGeometry(.004,.014,.003),new THREE.MeshBasicMaterial({color:0xffac28}));
+    mark.position.set(side*.112,-.041,.034);wheel.add(mark);
+    for(let i=0;i<4;i++){
+      const led=new THREE.Mesh(new THREE.BoxGeometry(.021,.009,.004),new THREE.MeshBasicMaterial({color:[0x47ee96,0xd0e741,0xff593d,0x499eff][3-i]}));
+      led.position.set(side*(.014+i*.029),.055,.024);
+      wheel.add(led);
     }
   }
   const panel = document.createElement('canvas');
@@ -598,7 +625,7 @@ const equiposIA = [
   'haas', 'haas'
 ];
 const rivalesIA = equiposIA.map((equipo, indice) => {
-  const autoIA = crearAutoF1(equipo);
+  const autoIA = crearAutoF1(equipo,indice%2 ? 1 : 2);
   autoIA.name = 'IA_' + equipo + '_' + (indice + 1);
   scene.add(autoIA);
   return {
@@ -653,7 +680,14 @@ document.querySelector('#startRace').addEventListener('click', () => {
   const selectedCircuit = circuitSelect.value;
 
   scene.remove(car);
-  car = playerCar(selectedTeam);
+  car = playerCar(selectedTeam,selectedDriver);
+  // El jugador ocupa una de las dos plazas de su escudería.
+  const slot=rivalesIA.find(r=>r.auto.userData.number===car.userData.number);
+  if(slot){
+    scene.remove(slot.auto);
+    slot.auto=crearAutoF1('ferrari',1);
+    scene.add(slot.auto);
+  }
   car.name = 'Coche del jugador';
   scene.add(car);
   resetCar();
@@ -675,6 +709,14 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
   }
   keys[key] = true;
+  if (key === 'c' && !event.repeat && menu.style.display==='none') {
+    exterior=!exterior;
+    orbit=0; elevation=.24; dragging=false;
+    car.userData.pilot.visible=exterior;
+    car.userData.cockpit.visible=!exterior;
+    camera.fov=exterior?55:72;
+    camera.updateProjectionMatrix();
+  }
   if (key === 'm' && !event.repeat) toggleAudio();
   if (key === 'r' && !event.repeat) resetCar();
 });
@@ -938,11 +980,6 @@ function updateStep(dt, renderFrame) {
 
   for (const wheel of [...car.userData.ruedasDelanteras, ...car.userData.ruedasTraseras]) {
     wheel.userData.neumatico.rotation.x -= state.speed * dt / car.userData.radioRueda;
-    wheel.userData.conjunto.children.forEach((part) => {
-      if (part.name.includes('rin') || part.name.includes('aro') || part.name.includes('cubo')) {
-        part.rotation.x -= state.speed * dt / car.userData.radioRueda;
-      }
-    });
   }
   for (const wheel of car.userData.ruedasDelanteras) wheel.rotation.y = frontWheelAngle;
 
@@ -961,6 +998,7 @@ function updateStep(dt, renderFrame) {
     place(rival.auto,rival.meters,rival.lane);
     const d = rival.auto.position.distanceToSquared(car.position);
     rival.auto.visible = d < 240**2;
+    rival.auto.userData.setDetail(d < 42**2);
     for (const wheel of [...rival.auto.userData.ruedasDelanteras, ...rival.auto.userData.ruedasTraseras]) {
       wheel.userData.neumatico.rotation.x -= rival.velocidad * dt / rival.auto.userData.radioRueda;
     }
@@ -1000,9 +1038,14 @@ function updateStep(dt, renderFrame) {
 
   // Cámara onboard: situada delante del piloto, dentro del cockpit,
   // siguiendo la orientación y la inclinación real del monoplaza.
-  cockpitCameraPosition.set(0, 1.245, -0.64);
+  if(exterior){
+    const distance=6.65*Math.cos(elevation);
+    cockpitCameraPosition.set(distance*Math.sin(orbit),.49+6.65*Math.sin(elevation),distance*Math.cos(orbit));
+  }
+  else cockpitCameraPosition.set(0,1.09,-.64);
   car.localToWorld(cockpitCameraPosition);
-  cockpitLookPosition.set(0, 0.25, -42);
+  if(exterior) cockpitLookPosition.set(0,.48,-.27-2.53*Math.max(0,Math.cos(orbit))**6);
+  else cockpitLookPosition.set(0,.095,-42);
   car.localToWorld(cockpitLookPosition);
   cockpitCameraUp.set(0, 1, 0).applyQuaternion(car.quaternion).normalize();
   // La cámara queda fijada al cockpit en cada frame. El suavizado en
