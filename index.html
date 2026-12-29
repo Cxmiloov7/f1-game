@@ -191,8 +191,12 @@
         "./pbr.js": "./pbr.js?v=grid-2",
         "./monacoGeo.js": "./monacoGeo.js?v=hotel-1",
         "./raceAudio.js": "./raceAudio.js?v=grid-2",
-        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        "three": "./vendor/three-r160.min.js",
+        "three/addons/postprocessing/EffectComposer.js": "./vendor/three-r160.min.js",
+        "three/addons/postprocessing/ShaderPass.js": "./vendor/three-r160.min.js",
+        "three/addons/postprocessing/RenderPass.js": "./vendor/three-r160.min.js",
+        "three/addons/postprocessing/UnrealBloomPass.js": "./vendor/three-r160.min.js",
+        "three/addons/environments/RoomEnvironment.js": "./vendor/three-r160.min.js"
       }
     }
   </script>
@@ -275,7 +279,9 @@
         document.getElementById('menu').style.display = 'grid';
         notice.textContent = /webgl/i.test(error.message)
           ? 'No se pudo activar WebGL. Comprueba la aceleración gráfica del navegador.'
-          : 'No se pudo cargar el circuito. Comprueba la conexión y vuelve a intentarlo.';
+          : location.protocol === 'file:'
+            ? 'Abre index.html con Live Server desde la carpeta del juego.'
+            : 'No se pudo iniciar el juego. Comprueba que la carpeta vendor y los archivos JS estén junto a index.html. Abre F12 → Consola para ver el error.';
         button.disabled = false;
         button.textContent = 'REINTENTAR';
         button.onclick = () => location.reload();
