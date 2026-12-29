@@ -38,9 +38,67 @@ export function surface(kind){
         ao=.95+relief*.14;
         break;
       case 'plaster':
-        h=relief*.24+cloud*.16;
-        shade=247+cloud*17+relief*18;
+        h=relief*.43+cloud*.2;
+        shade=233+cloud*31+relief*35+chip*12;
+        rough=.94+chip*.10;
         break;
+      case 'limestone': {
+        // Sillares alternos con poros, vetas sedimentarias y juntas hundidas.
+        const row=Math.floor(y/32), sx=(x+32*(row%2))%64;
+        const joint=Math.min(sx,64-sx,y%32,32-y%32);
+        const gap=joint===0?1:joint===1?.19:0;
+        const block=broad((Math.floor((x+32*(row%2))/64)%4)/4,row/8);
+        const vein=chip*.25+Math.sin(2*Math.PI*(v*18+cloud*.55+chip*.11));
+        const pore=Math.max(0,noise+.52*chip-.48);
+        h=relief*.19+vein*.035-.48*gap-pore;
+        shade=229+block*32+cloud*16+vein*5+relief*17-gap*45-pore*120;
+        rough=.82+chip*.13+gap*.1;
+        ao=1-gap*.32;
+        break;
+      }
+      case 'brushed': {
+        const line=grain(u/8+0.2,v)*.55+fine(u/16+.25,v)*.45;
+        h=line*.12+noise*.026;
+        shade=224+line*48+noise*13+cloud*15;
+        rough=.49+line*.26+cloud*.13;
+        metal=.78+line*.18;
+        break;
+      }
+      case 'canvas': {
+        const warp=Math.cos(Math.PI*x/2),weft=Math.cos(Math.PI*y/2);
+        const hem=Math.min(x,n-x)<3;
+        const fold=Math.cos(12*Math.PI*u+.28*Math.sin(2*Math.PI*v));
+        h=.055*(warp+weft)+.53*fold+(hem ? .22 : 0);
+        shade=229+fold*12+(warp+weft)*6+noise*12-(hem?26:0);
+        rough=.94+noise*.09;
+        break;
+      }
+      case 'window': {
+        // Un paño por ventana: juntas, velo interior y depósitos de lluvia.
+        const edge=Math.min(u,v,1-u,1-v);
+        const seal=1-THREE.MathUtils.smoothstep(edge,.008,.029);
+        const streak=grain(u,v*.12+.4);
+        const curtain=1-THREE.MathUtils.smoothstep(Math.min(u,1-u),.1,.18);
+        shade=202+curtain*(27+15*Math.cos(u*50*Math.PI))+streak*7-90*seal+v*21;
+        rough=.19+streak*.058+seal*.28;
+        h=cloud*.043+noise*.002;
+        break;
+      }
+      case 'rubber': {
+        const scuff=grain(u*.18+.25,v)+noise*.26;
+        h=relief*.21+scuff*.22;
+        shade=224+scuff*44+relief*22;
+        rough=.88+scuff*.13+cloud*.08;
+        break;
+      }
+      case 'bark': {
+        const fibre=grain((u+1+.012*Math.sin(v*Math.PI*2))%1,.5+.05*Math.sin(v*2*Math.PI));
+        const cut=Math.max(0,.13-fibre);
+        h=relief*.21-.77*cut;
+        shade=225-cut*132+relief*20+cloud*31;
+        rough=.97+noise*.06;
+        break;
+      }
       case 'concrete': {
         const seam=Math.min(x%64,64-x%64,y%64,64-y%64);
         const recess=seam===0?1:seam===1?.28:0;
@@ -53,9 +111,9 @@ export function surface(kind){
         const ridge=Math.cos(v*Math.PI*6);
         const bolt=Math.max(0,1-((Math.abs(u-.5)-.45)/.006)**2-((v-.5)/.03)**2);
         h=4.8*ridge+bolt*1.2+noise*.032;
-        shade=235+ridge*14+chip*12+noise*9;
-        rough=.39+cloud*.11+noise*.11-ridge*.055;
-        metal=.89+chip*.12;
+        shade=224+ridge*12+chip*25+noise*19+cloud*29;
+        rough=.52+cloud*.23+noise*.16-ridge*.04;
+        metal=.79+chip*.23;
         ao=.93+.07*ridge;
         break;
       }
@@ -108,8 +166,8 @@ export function surface(kind){
   const packed=texture(orm,'ORM');
   const maps={normalMap:texture(normal,'normal'),roughnessMap:packed,roughness:1};
   if(kind!=='asphalt') maps.map=texture(albedo,'albedo');
-  if(kind==='steel'){maps.metalnessMap=packed;maps.metalness=1;}
-  if(['concrete','asphalt','steel'].includes(kind)) maps.aoMap=packed;
+  if(kind==='steel'||kind==='brushed'){maps.metalnessMap=packed;maps.metalness=1;}
+  if(['concrete','asphalt','steel','limestone'].includes(kind)) maps.aoMap=packed;
   cache.set(kind,maps);
   return maps;
 }

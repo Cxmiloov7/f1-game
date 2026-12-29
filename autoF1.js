@@ -136,8 +136,7 @@ const matte=paint.clone();
 matte.roughness=.75; matte.clearcoat=.42; matte.clearcoatRoughness=.28;
 const carbon=new THREE.MeshStandardMaterial({vertexColors:true,...surface('carbon'),metalness:.12,
   normalScale:new THREE.Vector2(.75,.75)});
-const rubber=new THREE.MeshStandardMaterial({color:0x19191c,roughness:1,roughnessMap:maps.roughnessMap,
-  normalMap:maps.normalMap,normalScale:new THREE.Vector2(.16,.16)});
+const rubber=new THREE.MeshStandardMaterial({color:0x262629,...surface('rubber'),normalScale:new THREE.Vector2(.6,.6)});
 const graphite=0x181b22, black=0x07090d, alloy=0x79828a;
 const light=new THREE.MeshBasicMaterial({color:0xff2012});
 const bodyCache=new Map(), tireCache=new Map(), numberCache=new Map();

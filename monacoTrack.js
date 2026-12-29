@@ -88,7 +88,9 @@ export function createMonacoTrack(scene) {
     const u=(i/4%canvas.width)/canvas.width, v=Math.floor(i/4/canvas.width)/canvas.height;
     const lane=Math.abs(u-.5+.01*Math.sin(v*Math.PI*2));
     const rubber=Math.exp(-(((lane-.16)/.06)**2));
-    const grain=(random()-.5)*22-7*rubber+2*Math.sin(u*81+Math.sin(v*Math.PI*2));
+    const grit=random()-.5;
+    const patches=Math.sin(u*21+Math.sin(v*12.566))*Math.cos(v*6.283+u*9);
+    const grain=grit*32-8*rubber+3*patches+(grit>.465?14:0);
     image.data[i] = 48 + grain;
     image.data[i + 1] = 50 + grain;
     image.data[i + 2] = 53 + grain;
@@ -130,7 +132,7 @@ export function createMonacoTrack(scene) {
     roadGeometry,
     new THREE.MeshPhysicalMaterial({
       map: asphaltTexture, ...surface('asphalt'), normalScale:new THREE.Vector2(.65,.65),
-      clearcoat: 0.025, clearcoatRoughness: 0.82,
+      clearcoat: 0,
       envMapIntensity: 0.55, side: THREE.DoubleSide
     })
   );
@@ -173,7 +175,7 @@ export function createMonacoTrack(scene) {
   const RAIL_STEP = 3.0;
   const railCount = Math.ceil(curve.getLength() / RAIL_STEP);
   const postGeometry = new THREE.BoxGeometry(0.16, 1.15, 0.16);
-  const postMaterial = new THREE.MeshStandardMaterial({ color: 0x77838a, metalness: 0.82, roughness: 0.34 });
+  const postMaterial = new THREE.MeshStandardMaterial({ color: 0x939ba2, ...surface('brushed') });
   const posts = new THREE.InstancedMesh(postGeometry, postMaterial, railCount * 2);
   posts.name = 'Monaco_GeoJSON_Guardrail_Posts';
 
@@ -443,7 +445,7 @@ export function createMonacoTrack(scene) {
   group.add(pitStrip);
   // Módulos de boxes a lo largo de la zona recta de la vía de servicio.
   const garages=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),
-    new THREE.MeshStandardMaterial({roughness:.65}),180);
+    new THREE.MeshStandardMaterial({...surface('concrete')}),180);
   const terraces=[];
   let garageCount=0;
   const section = (center,yaw,offset,y,w,h,d,color) => {
@@ -477,7 +479,13 @@ export function createMonacoTrack(scene) {
   // Un lote de piezas por sector y nivel de detalle, sin objetos por ventana.
   const districts=new Map();
   const balconyCube=new THREE.BoxGeometry();
-  const trimMaterial=new THREE.MeshLambertMaterial();
+  const trimMaterial=new THREE.MeshStandardMaterial({...surface('plaster'),envMapIntensity:.32});
+  const finishes={
+    stone:trimMaterial,
+    metal:new THREE.MeshStandardMaterial({...surface('brushed'),envMapIntensity:.74}),
+    cloth:new THREE.MeshStandardMaterial({...surface('canvas'),envMapIntensity:.22}),
+    fine:new THREE.MeshLambertMaterial()
+  };
   const rail=0x191d22, stone=0xf0f0ed, silver=0xaaaeb2;
   function facade(a,b,sign,base,top,bottom,id,j,batch,tint){
     const length=a.distanceTo(b);
@@ -490,32 +498,48 @@ export function createMonacoTrack(scene) {
     const street=near.distance<65 && facing>-.2 && length>2.6;
     const zone=Math.floor(mid.x/48)+'_'+Math.floor(mid.y/48);
     const yaw=Math.atan2(nx,nz);
-    function box(x,y,z,w,h,d,color,fine=false,tilt=0){
-      const key=zone+(fine?'_fine':'_main');
+    function box(x,y,z,w,h,d,color,fine=false,tilt=0,finish=null){
+      const kind=finish || (fine?'fine':color===rail||color===silver?'metal':'stone');
+      const key=zone+'_'+kind;
       if(!districts.has(key)) districts.set(key,[]);
       districts.get(key).push(a.x+dx*x+nx*z,y,a.y+dz*x+nz*z,w,h,d,yaw,tilt,color);
     }
     // Los paños de vidrio y los muros comparten geometría por barrio.
-    function panel(x,y,w,h,offset,color,glass=false){
+    function panel(x,y,w,h,offset,color,glass=false,wall=batch,shade=1){
       const x0=a.x+dx*x+nx*offset,z0=a.y+dz*x+nz*offset;
       const x1=x0+dx*w,z1=z0+dz*w;
-      const target=glass?batch.glass:batch;
-      if(!glass){
+      const target=glass?batch.glass:wall;
+      if(glass){
+        target.uv.push(0,0,1,0,1,1,1,1,0,1,0,0);
+      }else{
         const u=x/3,v=y/3,right=u+w/3,topUV=v+h/3;
-        batch.uv.push(u,v,right,v,right,topUV,right,topUV,u,topUV,u,v);
+        target.uv.push(u,v,right,v,right,topUV,right,topUV,u,topUV,u,v);
       }
       target.v.push(x0,y,z0,x1,y,z1,x1,y+h,z1,x1,y+h,z1,x0,y+h,z0,x0,y,z0);
       for(let k=0;k<6;k++){
-        const light=glass ? (k>=2 && k<=4 ? 1.24 : .57) : 1;
+        const upper=k>=2 && k<=4;
+        const light=glass ? (upper ? 1.24 : .57) : (upper ? shade : 1);
         target.colors.push(color.r*light,color.g*light,color.b*light);
       }
     }
-    panel(0,bottom,length,top-bottom,0,tint);
+    if(!street) panel(0,bottom,length,top-bottom,0,tint);
     if(length<1.65) return;
     const floors=Math.max(1,Math.round((top-base)/3.4));
     const rise=(top-base)/floors;
     const bays=Math.max(1,Math.round(length/3.55)),span=length/bays;
     const modern=id%3===0 && length>6;
+    if(street){
+      // El zócalo usa piedra a escala métrica. Oscurecer la franja protegida
+      // bajo la losa incluso fuera de la zona cubierta por las sombras del sol.
+      const plinth=buildingBatch(batch.zone,true);
+      panel(0,bottom,length,base-bottom,0,tint,false,plinth);
+      for(let level=0;level<floors;level++){
+        const wall=level===0?plinth:batch;
+        const y=base+level*rise,edge=Math.min(.65,rise*.2);
+        panel(0,y,length,rise-edge,0,tint,false,wall);
+        panel(0,y+rise-edge,length,edge,0,tint,false,wall,modern ? .50 : .73);
+      }
+    }
     const shutter=[0x303337,0x555b62,0x202327,0x73777c][id%4];
     if(street){
       box(length/2,top-.13,.16,length+.22,.28,.62,stone);
@@ -612,8 +636,8 @@ export function createMonacoTrack(scene) {
         }
         if((r===0 && !lobby && id%3!==2 && near.distance>halfWidthAt(near.sample.u)+1.8) || (r>0 && seed%11===0)){
           const fabric=[0x22262b,0xe2e2de,0x41454c,0x64696f][id%4];
-          box(x,y+rise*.81-.08,.61,span-.18,.085,1.23,fabric,false,.29);
-          box(x,y+rise*.81-.33,1.18,span-.18,.18,.075,fabric);
+          box(x,y+rise*.81-.08,.61,span-.18,.085,1.23,fabric,false,.29,'cloth');
+          box(x,y+rise*.81-.33,1.18,span-.18,.18,.075,fabric,false,0,'cloth');
           box(x,y+rise*.81-.38,1.224,span-.19,.035,.013,id%4===1?rail:stone,true);
         }
       }
@@ -622,18 +646,23 @@ export function createMonacoTrack(scene) {
   const glazing=[0x47535f,0x64717b,0x3a414a,0x8b969e,0x505c65,0x73808a,0x343c43].map(v=>new THREE.Color(v));
   const frameColor=new THREE.Color(0x191c20);
   const blocks = new Map();
+  function buildingBatch(zone,stone){
+    const key=zone+(stone?'_stone':'_stucco');
+    if(!blocks.has(key)) blocks.set(key,{zone,v:[],colors:[],uv:[],roof:[],glass:{v:[],colors:[],uv:[]}});
+    return blocks.get(key);
+  }
   const occluderBoxes = [];
   const palette = [0xeaeae7,0xc2c5c8,0xf2f1ed,0x656a70,0xd6d7d6,0xb1b3b6,0xe3e5e6,0x383c42,0xf5f5f3,0x93979b,0xdadbdc];
   const walls = new THREE.MeshStandardMaterial({...surface('plaster'),vertexColors:true,side:THREE.DoubleSide});
+  const masonry=new THREE.MeshStandardMaterial({...surface('limestone'),vertexColors:true,side:THREE.DoubleSide});
   const glassMaterial=new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,
-    roughness:.17,metalness:0,envMapIntensity:1.4});
+    ...surface("window"),metalness:0,envMapIntensity:1.05});
   const roofs = new THREE.MeshStandardMaterial({color:0x676c72,side:THREE.DoubleSide});
   for (const [id,[height,ring,inside]] of footprints.entries()) {
     const pts = outline(ring);
     const center = new THREE.Box2().setFromPoints(pts).getCenter(new THREE.Vector2());
-    const key = Math.floor(center.x/95) + '_' + Math.floor(center.y/95);
-    if (!blocks.has(key)) blocks.set(key,{v:[],colors:[],uv:[],roof:[],glass:{v:[],colors:[]}});
-    const batch = blocks.get(key);
+    const zone=Math.floor(center.x/95)+'_'+Math.floor(center.y/95);
+    const batch=buildingBatch(zone,id%3===1);
     const base = nearestEnvironmentSample(center.x,center.y).sample.center.y;
     const top = base + (height || 14 + (id*7)%19);
     const bottom = Math.min(base-5,...pts.map(p=>nearestEnvironmentSample(p.x,p.y).sample.center.y-2));
@@ -658,6 +687,7 @@ export function createMonacoTrack(scene) {
       const panes=new THREE.BufferGeometry();
       panes.setAttribute('position',new THREE.Float32BufferAttribute(b.glass.v,3));
       panes.setAttribute('color',new THREE.Float32BufferAttribute(b.glass.colors,3));
+      panes.setAttribute('uv',new THREE.Float32BufferAttribute(b.glass.uv,2));
       panes.computeVertexNormals();
       const windows=new THREE.Mesh(panes,glassMaterial);
       windows.name='Vitrage_'+key;
@@ -665,6 +695,7 @@ export function createMonacoTrack(scene) {
       group.add(windows);
     }
     for(const isRoof of [false,true]){
+      if(isRoof && !b.roof.length) continue;
       const geo=new THREE.BufferGeometry();
       geo.setAttribute('position',new THREE.Float32BufferAttribute(isRoof?b.roof:b.v,3));
       if(!isRoof){
@@ -672,7 +703,7 @@ export function createMonacoTrack(scene) {
         geo.setAttribute('uv',new THREE.Float32BufferAttribute(b.uv,2));
       }
       geo.computeVertexNormals();
-      const mesh=new THREE.Mesh(geo,isRoof?roofs:walls);
+      const mesh=new THREE.Mesh(geo,isRoof?roofs:key.endsWith('_stone')?masonry:walls);
       mesh.name=(isRoof?'Toits_':'Facades_')+key;
       mesh.castShadow=mesh.receiveShadow=true;
       group.add(mesh);
@@ -681,7 +712,7 @@ export function createMonacoTrack(scene) {
 
   for(const [key,data] of districts){
     const fine=key.endsWith('_fine');
-    const mesh=new THREE.InstancedMesh(balconyCube,trimMaterial,data.length/9);
+    const mesh=new THREE.InstancedMesh(balconyCube,finishes[key.split('_').pop()],data.length/9);
     const piece=new THREE.Object3D(),color=new THREE.Color();
     for(let i=0;i<data.length;i+=9){
       piece.position.fromArray(data,i);
@@ -722,9 +753,9 @@ export function createMonacoTrack(scene) {
   {
     const casino = new THREE.Group();
     casino.name = 'Monaco_Casino_Belle_Epoque';
-    const cream = new THREE.MeshStandardMaterial({ color: 0xe5e4df, ...surface('plaster') });
+    const cream = new THREE.MeshStandardMaterial({ color: 0xe5e4df, ...surface('limestone') });
     const nickel = new THREE.MeshStandardMaterial({ color: 0xa2a5aa, metalness: 0.45, roughness: 0.42 });
-    const slate = new THREE.MeshStandardMaterial({ color: 0x323941, roughness: 0.62 });
+    const slate = new THREE.MeshStandardMaterial({ color: 0x454d53, ...surface('brushed') });
     const mainHall = new THREE.Mesh(new THREE.BoxGeometry(46, 17, 25), cream);
     mainHall.position.y = 8.5;
     casino.add(mainHall);
@@ -879,7 +910,7 @@ export function createMonacoTrack(scene) {
   // Tronco estriado de las palmeras y ramas de los árboles de copa ancha.
   const palmBark=new THREE.LatheGeometry(Array.from({length:50},(_,i)=>
     new THREE.Vector2(.32-.0023*i+.035*(i%2),-1+i*8.2/49)),8);
-  const bark=new THREE.MeshStandardMaterial({color:0x795438,roughness:1});
+  const bark=new THREE.MeshStandardMaterial({color:0x916a4b,...surface('bark')});
   const branchGeo=new THREE.CylinderGeometry(.085,.245,4.8,8);
   branchGeo.translate(0,1.4,0);
   const branchParts=[branchGeo.toNonIndexed()];
