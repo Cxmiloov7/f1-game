@@ -524,7 +524,8 @@ export function crearAutoF1(escuderiaId='ferrari',driver=1){
   }
   // Solo se modifican transformaciones locales. Las geometrías y materiales
   // compartidos por los dos coches del equipo permanecen intactos.
-  const damage={front:[0,0],side:[0,0],rear:0};
+  const wheels=[...ruedasDelanteras,...ruedasTraseras];
+  const damage={missing:0,front:[0,0],side:[0,0],rear:0};
   function refreshDamage(){
     for(const i of [0,1]){
       const sign=i?1:-1,f=damage.front[i],s=damage.side[i];
@@ -539,15 +540,17 @@ export function crearAutoF1(escuderiaId='ferrari',driver=1){
     rearWing.rotation.set(.24*damage.rear,0,.13*damage.rear);
     damage.understeer=(damage.front[0]+damage.front[1])*.5;
     damage.suspension=Math.max(...damage.side);
-    damage.drsLocked=damage.rear>=.58;
+    damage.drsLocked=damage.rear>=.58 || damage.missing!==0;
     if(damage.drsLocked)flapDRS.rotation.x=0;
   }
   function repair(){
+    damage.missing=0;
+    for(const wheel of wheels)wheel.visible=true;
     damage.front.fill(0);damage.side.fill(0);damage.rear=0;
     flapDRS.rotation.x=0;
     refreshDamage();
   }
-  function hit(longitudinal,lateral,closing){
+  function hit(longitudinal,lateral,closing,detach=null,contactZ=null){
     if(closing<3)return;
     const amount=Math.min(1,.12+(closing-3)/18);
     const side=lateral>0?1:0;
@@ -559,6 +562,24 @@ export function crearAutoF1(escuderiaId='ferrari',driver=1){
       damage.rear=Math.min(1,damage.rear+amount);
     }
     if(Math.abs(lateral)>.65)add(damage.side,side,amount);
+    if(detach){
+      // Emitir una sola vez al pasar de doblado a roto.
+      for(const i of [0,1]){
+        if(front[i].visible && damage.front[i]>=1)detach(front[i]);
+        if(mirrors[i].visible && damage.side[i]>=1)detach(mirrors[i]);
+      }
+      if(rearWing.visible && damage.rear>=1)detach(rearWing);
+      if(closing>=16 && Math.abs(lateral)>.65){
+        const frontHit=contactZ===null?longitudinal>=0:contactZ>=0;
+        const index=side+(frontHit?0:2);
+        const wheel=wheels[index];
+        if(wheel.visible){
+          detach(wheel.userData.neumatico,true);
+          wheel.visible=false;
+          damage.missing|=1<<index;
+        }
+      }
+    }
     refreshDamage();
   }
   repair();

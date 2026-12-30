@@ -1015,10 +1015,6 @@ function createContactShadows(){
   patch(0,.31,1.13,2.52,.72);
   patch(0,-1.54,.43,1.24,.47);
   patch(0,-2.48,1.2,.47,.38);
-  for(const side of [-1,1]){
-    patch(side*.84,-1.92,.34,.54,.9);
-    patch(side*.81,1.63,.39,.56,.92);
-  }
   const shadows=new THREE.InstancedMesh(
     new THREE.PlaneGeometry(3.2,6.4).rotateX(-Math.PI/2),
     new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(canvas),transparent:true,
@@ -1030,7 +1026,137 @@ function createContactShadows(){
   scene.add(shadows);
   return shadows;
 }
+// Los restos comparten geometrías y materiales con el monoplaza. Se retiran
+// de la escena al reiniciar, sin liberar los recursos del coche original.
+const debris=[];
+const chipGeo=new THREE.DodecahedronGeometry(1,0);
+const chipMat=new THREE.MeshStandardMaterial({color:0x252931,roughness:.68});
+function launchPart(part,normal,speed,closing,wheel=false){
+  const copy=part.clone();
+  copy.visible=true;
+  copy.position.set(0,0,0);
+  copy.quaternion.identity();
+  const box=new THREE.Box3().setFromObject(copy);
+  const center=box.getCenter(new THREE.Vector3());
+  const half=box.getSize(new THREE.Vector3()).multiplyScalar(.5);
+  copy.position.copy(center).negate();
+  const body=new THREE.Group();
+  body.name='Resto_'+part.name;
+  body.add(copy);
+  part.localToWorld(center);
+  part.getWorldQuaternion(body.quaternion);
+  body.position.copy(center);
+  const kick=Math.min(6,closing*.16);
+  const surface=monacoTrack.getNearestTrackPoint(center);
+  const lift=new THREE.Vector3().crossVectors(surface.tangent,surface.lateral).normalize();
+  if(lift.y<0)lift.negate();
+  function toss(obj,size,isWheel,scatter){
+    if(debris.length>=32)scene.remove(debris.shift().body);
+    const v=speed.clone().multiplyScalar(isWheel?.69:.42);
+    // Desviar hacia la pista la componente que atraviesa la barrera.
+    v.addScaledVector(normal,kick-Math.min(0,v.dot(normal)));
+    v.x+=normal.z*scatter;
+    v.z-=normal.x*scatter;
+    v.projectOnPlane(lift).addScaledVector(lift,1.1+kick*.49+Math.abs(scatter)*.27);
+    v.clampLength(0,32);
+    const spin=new THREE.Vector3(.4+Math.random(),Math.random()-.5,Math.random()-.5).normalize();
+    debris.push({body:obj,half:size,v,wheel:isWheel,age:0,sleep:false,spin,
+      omega:6+kick,frame:null,origin:new THREE.Vector3(),up:new THREE.Vector3()});
+    scene.add(obj);
+  }
+  toss(body,half,wheel,(Math.random()-.5)*2);
+  if(!wheel && closing>=14){
+    for(let i=0;i<3;i++){
+      const chip=new THREE.Mesh(chipGeo,chipMat);
+      chip.name='Fragmento_carbono';
+      chip.castShadow=true;
+      chip.scale.set(.07+Math.random()*.11,.018,.04+Math.random()*.045);
+      chip.position.copy(center);
+      toss(chip,chip.scale,false,(i-1)*3.2);
+    }
+  }
+}
+const localUp=new THREE.Vector3(),deltaPart=new THREE.Vector3();
+const restPose=new THREE.Quaternion(),invPose=new THREE.Quaternion();
+function updateDebris(dt){
+  if(!dt)return;
+  for(let i=debris.length-1;i>=0;i--){
+    const item=debris[i],{body,v,half,wheel,up}=item,p=body.position;
+    item.age+=dt;
+    if(item.age>18){
+      scene.remove(body);debris.splice(i,1);continue;
+    }
+    if(item.sleep)continue;
+    v.y-=9.81*dt;
+    p.addScaledVector(v,dt);
+    // Actualizar el plano de contacto al avanzar, también en las subidas.
+    if(!item.frame||item.origin.distanceToSquared(p)>1){
+      item.frame=monacoTrack.getNearestTrackPoint(p);
+      item.origin.copy(p);
+      up.crossVectors(item.frame.tangent,item.frame.lateral).normalize();
+      if(up.y<0)up.negate();
+    }
+    const {point,lateral,halfWidth}=item.frame;
+    const side=deltaPart.subVectors(p,point).dot(lateral);
+    const limit=halfWidth-(wheel?.39:Math.hypot(half.x,half.z));
+    if(Math.abs(side)>limit){
+      p.addScaledVector(lateral,Math.sign(side)*limit-side);
+      if(side*v.dot(lateral)>0)v.addScaledVector(lateral,-1.34*v.dot(lateral));
+    }
+    if(wheel){
+      // El eje de la rueda es X. Al perder impulso acaba sobre su costado.
+      const roll=deltaPart.crossVectors(up,v);
+      const angularSpeed=roll.length()/.36;
+      if(angularSpeed>.1 && item.age<1.6)body.rotateOnWorldAxis(roll.normalize(),angularSpeed*dt);
+    }else body.rotateOnWorldAxis(item.spin,item.omega*dt);
+    const settling=item.age>(wheel?1.6:.85);
+    if(settling){
+      localUp.set(wheel?1:0,wheel?0:1,0).applyQuaternion(body.quaternion);
+      if(localUp.dot(up)<0)localUp.negate();
+      restPose.setFromUnitVectors(localUp,up).multiply(body.quaternion);
+      body.quaternion.slerp(restPose,1-Math.exp(-9*dt));
+    }
+    // Altura de apoyo de una rueda cilíndrica o de la caja orientada del ala.
+    localUp.copy(up).applyQuaternion(invPose.copy(body.quaternion).invert());
+    const support=wheel?half.x*Math.abs(localUp.x)+.36*Math.hypot(localUp.y,localUp.z):
+      Math.abs(localUp.x)*half.x+Math.abs(localUp.y)*half.y+Math.abs(localUp.z)*half.z;
+    const gap=deltaPart.subVectors(p,point).dot(up)-TRACK_SURFACE_OFFSET*up.y-support;
+    if(gap<=0){
+      p.addScaledVector(up,-gap+.001);
+      const vn=v.dot(up);
+      if(vn<0)v.addScaledVector(up,-vn*(vn<-.88?(wheel?1.49:1.27):1));
+      const drag=settling?5.5:wheel?.84:3.6;
+      v.multiplyScalar(Math.exp(-drag*dt));
+      item.omega*=Math.exp(-6*dt);
+      if(item.age>3.2 && v.lengthSq()<.16){
+        v.set(0,0,0);
+        item.sleep=true;
+      }
+    }
+  }
+}
+
 const contacts=createContactShadows();
+// Sombras locales independientes para que no quede una mancha bajo el eje vacío.
+const tireContacts=(()=>{
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=64;
+  const ctx=canvas.getContext('2d');
+  const fade=ctx.createRadialGradient(32,32,0,32,32,32);
+  fade.addColorStop(0,'rgba(0,0,0,.9)');
+  fade.addColorStop(.52,'rgba(0,0,0,.6)');
+  fade.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle=fade;ctx.fillRect(0,0,64,64);
+  const mat=contacts.material.clone();
+  mat.map=new THREE.CanvasTexture(canvas);
+  const mesh=new THREE.InstancedMesh(new THREE.PlaneGeometry(.76,1.1).rotateX(-Math.PI/2),mat,4*(rivalesIA.length+1));
+  mesh.name='Contacto_ruedas';
+  mesh.frustumCulled=false;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(mesh);
+  return mesh;
+})();
+const tireMatrix=new THREE.Matrix4();
 function updateContacts(){
   contacts.setMatrixAt(0,car.userData.groundMatrix);
   let n=1;
@@ -1040,6 +1166,20 @@ function updateContacts(){
     }
   }
   contacts.count=n;
+  let count=0;
+  function tires(auto){
+    for(const axle of [auto.userData.ruedasDelanteras,auto.userData.ruedasTraseras]){
+      for(const wheel of axle){
+        if(!wheel.visible)continue;
+        tireMatrix.makeTranslation(wheel.position.x,0,wheel.position.z);
+        tireContacts.setMatrixAt(count++,tireMatrix.premultiply(auto.userData.groundMatrix));
+      }
+    }
+  }
+  tires(car);
+  for(const {auto} of rivalesIA)if(auto.visible&&auto.position.distanceToSquared(car.position)<85**2)tires(auto);
+  tireContacts.count=count;
+  tireContacts.instanceMatrix.needsUpdate=true;
   contacts.instanceMatrix.needsUpdate=true;
 }
 
@@ -1055,6 +1195,8 @@ function place(auto, meters, lane){
 function resetCar() {
   clearInput();
   raceAudio?.reset();
+  for(const item of debris)scene.remove(item.body);
+  debris.length=0;
   car.userData.repair();
   drsButton.disabled=false;
   car.userData.bankAngle = 0;
@@ -1129,9 +1271,15 @@ function resolveImpact(normal, depth, surfaceSpeed, restitution, rival=null) {
   raceAudio?.impact(closing);
   if(closing>=3){
     // La normal señala el lado libre del jugador y el lado golpeado del rival.
-    car.userData.hit(-normal.dot(chassisFront),-normal.dot(chassisRight),closing);
+    // Punto medio del solapamiento lateral en el eje de cada coche.
+    const playerZ=rival?-separation.dot(chassisFront)*.5:null;
+    car.userData.hit(-normal.dot(chassisFront),-normal.dot(chassisRight),closing,
+      (part,wheel)=>launchPart(part,normal,velocity,closing,wheel),playerZ);
     if(rival){
-      rival.auto.userData.hit(normal.dot(rivalFront),normal.dot(rivalRight),closing);
+      const rivalVelocity=rivalFront.clone().multiplyScalar(rival.velocidad);
+      const away=normal.clone().negate();
+      rival.auto.userData.hit(normal.dot(rivalFront),normal.dot(rivalRight),closing,
+        (part,wheel)=>launchPart(part,away,rivalVelocity,closing,wheel),separation.dot(rivalFront)*.5);
       const impulse=Math.min(12,closing*.46);
       rival.velocidad=Math.max(0,rival.velocidad-impulse*normal.dot(rivalFront));
       rival.shove=THREE.MathUtils.clamp(rival.shove+impulse*normal.dot(rivalRight),-4,4);
@@ -1198,15 +1346,15 @@ function update(dt) {
 function updateStep(dt, renderFrame) {
 
   if (menu.style.display !== 'none' || state.finished) dt=0;
-  const forward = keys.w || keys.arrowup || held.has('w');
+  const damage=car.userData.damage;
+  const forward = !damage.missing && (keys.w || keys.arrowup || held.has('w'));
   if(dt && (forward || held.has('s'))) state.running=true;
   const steeringDt=dt;
   if(!state.running) dt=0;
   monacoTrack.redLampMaterial.emissiveIntensity = state.running ? 0 : 2.8;
-  const backward = keys.s || keys.arrowdown || held.has('s');
+  const backward = !damage.missing && (keys.s || keys.arrowdown || held.has('s'));
   const left = Boolean(keys.a || keys.arrowleft || held.has('a'));
   const right = Boolean(keys.d || keys.arrowright || held.has('d'));
-  const damage=car.userData.damage;
   const turboActive = Boolean(!damage.drsLocked && forward && (keys[' '] || touchDRS) && state.turbo > 0 && dt);
 
   const maxSpeed = 87;
@@ -1256,6 +1404,10 @@ function updateStep(dt, renderFrame) {
     state.yaw += yawRate * dt;
   }
 
+  if(damage.missing){
+    state.speed=Math.sign(state.speed)*Math.max(0,Math.abs(state.speed)-12*dt);
+    state.slip*=Math.exp(-5*dt);
+  }
   const nearestTrack = moveCar(dt);
   const nearestT = nearestTrack.t;
   if(dt){
@@ -1291,7 +1443,7 @@ function updateStep(dt, renderFrame) {
   for (const [index,rival] of rivalesIA.entries()) {
     const wear=rival.auto.userData.damage;
     const target = paceTable[Math.floor((rival.meters % 3337 + 3337) % 3337)] * rival.pace * (1-.09*wear.understeer-.10*wear.suspension-.12*wear.rear);
-    rival.velocidad = Math.min(target,rival.velocidad + 9*dt);
+    rival.velocidad = wear.missing ? Math.max(0,rival.velocidad-14*dt) : Math.min(target,rival.velocidad + 9*dt);
     const leader = rivalesIA[index-2];
     let clearance = leader ? leader.meters-rival.meters-7 : Infinity;
     const gap = (state.meters - rival.meters + 4*lengthM) % lengthM;
@@ -1312,6 +1464,7 @@ function updateStep(dt, renderFrame) {
     }
   }
 
+  updateDebris(dt);
   if (!renderFrame) return;
   if(damage.drsLocked && touchDRS)setDRS(false);
   if(drsButton.disabled!==damage.drsLocked)drsButton.disabled=damage.drsLocked;
@@ -1352,7 +1505,8 @@ function updateStep(dt, renderFrame) {
   if(damage.understeer)alerts.push('ALA DEL.');
   if(damage.rear)alerts.push(damage.drsLocked?'TRAS. · SIN DRS':'ALA TRAS.');
   if(damage.suspension)alerts.push('SUSP.');
-  if(alerts.length)raceInfo.textContent+='\nDAÑO · '+alerts.join(' / ');
+  if(damage.missing)raceInfo.textContent+='\nSIN RUEDA · '+(touchMode.checked?'REINICIAR':'R PARA REINICIAR');
+  else if(alerts.length)raceInfo.textContent+='\nDAÑO · '+alerts.join(' / ');
   drawMap();
   followShadows(car.position);
   updateContacts();
