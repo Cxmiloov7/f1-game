@@ -3,6 +3,49 @@ import * as THREE from 'three';
 
 import {route,coast,piers,berths,pool,pitLane,footprints,streets,parks,parkTrees,fairmont} from './monacoGeo.js';
 
+// Textura periódica. RG codifica la inclinación de las briznas, B su
+// luminosidad y A las variaciones de humedad en manchas de mayor tamaño.
+function makeLawnTexture(){
+  const n=512, height=new Float32Array(n*n),data=new Uint8ClampedArray(n*n*4);
+  let seed=42719;
+  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  const at=(x,y)=>(x&511)+((y&511)<<9);
+  const knots=Float32Array.from({length:64},rand);
+  const smooth=t=>t*t*(3-2*t);
+  const mix=(a,b,t)=>a+(b-a)*t;
+  function patch(x,y){
+    const i=Math.floor(x),j=Math.floor(y),u=smooth(x-i),v=smooth(y-j);
+    const k=(a,b)=>knots[(a&7)+8*(b&7)];
+    return mix(mix(k(i,j),k(i+1,j),u),mix(k(i,j+1),k(i+1,j+1),u),v);
+  }
+  for(let i=0;i<height.length;i++)height[i]=rand()*.38+.08;
+  // Hojas de 2 a 7 cm con puntas iluminadas y bases más oscuras.
+  for(let i=0;i<82000;i++){
+    const x=rand()*n,y=rand()*n,angle=rand()*6.283,reach=3+rand()*9;
+    const dx=Math.cos(angle),dy=Math.sin(angle),tone=.2+rand()*.65;
+    for(let j=0;j<reach;j++){
+      const k=at(Math.floor(x+j*dx),Math.floor(y+j*dy));
+      height[k]=mix(height[k],tone*(.62+.6*j/reach),.78);
+    }
+  }
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    const i=at(x,y),k=i*4;
+    data[k]=128+148*(height[at(x-1,y)]-height[at(x+1,y)]);
+    data[k+1]=128+148*(height[at(x,y-1)]-height[at(x,y+1)]);
+    data[k+2]=height[i]*255;
+    data[k+3]=255*(.65*patch(x/64,y/64)+.35*patch(x/16,y/16));
+  }
+  const tex=new THREE.DataTexture(new Uint8Array(data.buffer),n,n);
+  tex.name='Monaco_Grass';
+  tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
+  tex.generateMipmaps=true;
+  tex.minFilter=THREE.LinearMipmapLinearFilter;
+  tex.magFilter=THREE.LinearFilter;
+  tex.anisotropy=4;
+  tex.needsUpdate=true;
+  return tex;
+}
+
 export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,25).normalize()) {
   const group = new THREE.Group();
   group.name = 'Monaco_GeoJSON_Track';
@@ -527,15 +570,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   }
   ctxCity.fillStyle='#00ff00';
   for(const ring of parks){trace(ring,true);ctxCity.fill();}
-  for(const walk of [1,0]){
-    ctxCity.strokeStyle=walk?'#0000ff':'#ff0000';
-    for(const [width,foot,path,closed] of streets){
-      if(foot!==walk) continue;
-      trace(path,closed);
-      ctxCity.lineWidth=width;
-      ctxCity.stroke();
-    }
-  }
+  const lawn=makeLawnTexture();
   const mask=new THREE.CanvasTexture(city);
   mask.flipY=false;
   mask.anisotropy=4;
@@ -551,7 +586,7 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     Object.assign(shader.uniforms,{
       cityMask:{value:mask}, citySize:{value:new THREE.Vector2(terrainWidth,terrainDepth)},
       rockMap:{value:surface('limestone').map},walkTint:{value:new THREE.Color(0x9e9b95)},
-      parkTint:{value:new THREE.Color(0x3d5e36)},streetTint:{value:new THREE.Color(0x45484b)}
+      lawnMap:{value:lawn},streetTint:{value:new THREE.Color(0x45484b)}
     });
     shader.vertexShader='varying vec3 groundPoint;\n'+shader.vertexShader
       .replace('#include <begin_vertex>',`
@@ -560,9 +595,9 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
       `);
     shader.fragmentShader=`
       varying vec3 groundPoint;
-      uniform sampler2D rockMap,cityMask;
+      uniform sampler2D rockMap,cityMask,lawnMap;
       uniform vec2 citySize;
-      uniform vec3 walkTint,parkTint,streetTint;
+      uniform vec3 walkTint,streetTint;
     `+shader.fragmentShader.replace('#include <map_fragment>',`
       #include <map_fragment>
       vec3 cover=texture2D(cityMask,groundPoint.xz/citySize+.5).rgb;
@@ -571,13 +606,27 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
       vec2 rockUV=vec2(slope.x>slope.z?groundPoint.z:groundPoint.x,groundPoint.y)/6.;
       float detail=texture2D(map,vMapUv*2.7).r;
       diffuseColor.rgb=mix(diffuseColor.rgb,walkTint*(.72+.28*detail),cover.b);
-      diffuseColor.rgb=mix(diffuseColor.rgb,parkTint*(.54+.57*detail),cover.g);
+      vec4 blades=texture2D(lawnMap,groundPoint.xz/3.);
+      vec2 rotated=mat2(.8,.6,-.6,.8)*groundPoint.xz;
+      float moisture=texture2D(lawnMap,rotated/29.).a;
+      float green=cover.g*(1.-max(cover.r,cover.b));
+      float turf=smoothstep(.17,.55,green+(blades.a-.5)*.28)*(1.-cliff);
+      vec3 grass=mix(vec3(.024,.098,.021),vec3(.142,.253,.047),
+                     smoothstep(.18,.86,.62*moisture+.38*blades.a));
+      grass*=.34+1.48*blades.b;
+      grass*=.46+.54*smoothstep(.52,.96,green);
+      diffuseColor.rgb=mix(diffuseColor.rgb,grass,turf);
       diffuseColor.rgb=mix(diffuseColor.rgb,streetTint*(.8+.22*detail),cover.r);
       diffuseColor.rgb=mix(diffuseColor.rgb,texture2D(rockMap,rockUV).rgb*vec3(.44,.43,.39),cliff);
+    `).replace('#include <roughnessmap_fragment>',`
+      #include <roughnessmap_fragment>
+      roughnessFactor=mix(roughnessFactor,.94+.05*blades.b,turf);
     `).replace('#include <normal_fragment_maps>',`
       vec3 pavedNormal=normal;
       #include <normal_fragment_maps>
-      normal=normalize(mix(normal,pavedNormal,.92*max(cover.r,cover.g)));
+      normal=normalize(mix(normal,pavedNormal,.92*cover.r));
+      vec3 grassNormal=normalize(tbn*vec3((blades.rg-.5)*1.25,1.));
+      normal=normalize(mix(normal,grassNormal,turf));
     `);
   };
   terrain.name = 'Monaco_Relief_City_Terrain';
@@ -1797,6 +1846,77 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     }
   }
   plantCircuitEdges();
+  // Pintar en la máscara del relieve para seguir cada pendiente. La capa
+  // urbana se traza al final y conserva las aceras y calles originales.
+  for(const site of [...trees,...beds]){
+    const x=site.x/scale,z=site.z/scale;
+    const radius=(site.palm?4.7:site.radius?2.25:2.1+1.75*(site.width??1))/scale;
+    const fade=ctxCity.createRadialGradient(x,z,0,x,z,radius);
+    fade.addColorStop(0,'#009500');
+    fade.addColorStop(.34,'#00ff00');
+    fade.addColorStop(.7,'#00ff00');
+    fade.addColorStop(1,'rgba(0,255,0,0)');
+    ctxCity.fillStyle=fade;
+    ctxCity.fillRect(x-radius,z-radius,radius*2,radius*2);
+  }
+  for(const walk of [1,0]){
+    ctxCity.strokeStyle=walk?'#0000ff':'#ff0000';
+    for(const [width,foot,path,closed] of streets){
+      if(foot!==walk) continue;
+      trace(path,closed);
+      ctxCity.lineWidth=width;
+      ctxCity.stroke();
+    }
+  }
+  // Pequeños alcorques incluso cuando el árbol ya estaba sobre una acera.
+  // El resto de la calzada y de los senderos permanece visible.
+  const clumps=new Map(), tuftPose=new THREE.Object3D();
+  for(const tree of trees){
+    const x=tree.x/scale,z=tree.z/scale;
+    const r=(tree.palm?1.28:1+.19*(tree.width??1))/scale;
+    const base=ctxCity.createRadialGradient(x,z,0,x,z,r);
+    base.addColorStop(0,'#008900');
+    base.addColorStop(.38,'#00aa00');
+    base.addColorStop(.78,'#00ff00');
+    base.addColorStop(1,'rgba(0,255,0,0)');
+    ctxCity.fillStyle=base;
+    ctxCity.fillRect(x-r,z-r,2*r,2*r);
+    const key=Math.floor(tree.x/65)+'_'+Math.floor(tree.z/65);
+    if(!clumps.has(key))clumps.set(key,[]);
+    tuftPose.position.set(tree.x,tree.y-.02,tree.z);
+    tuftPose.rotation.y=groveRandom()*Math.PI*2;
+    tuftPose.scale.set(r*scale,.8+groveRandom()*.6,r*scale);
+    tuftPose.updateMatrix();
+    clumps.get(key).push(tuftPose.matrix.clone());
+  }
+  // Briznas curvas con raíz oscura y punta clara. Solo en sectores cercanos.
+  const blades=[],tones=[];
+  for(let i=0;i<26;i++){
+    const a=i*2.4,d=.32+groveRandom()*.43;
+    const x=Math.cos(a)*d,z=Math.sin(a)*d;
+    for(let j=0;j<6;j++){
+      const b=a+groveRandom()*3-1.5,dx=Math.sin(b),dz=Math.cos(b);
+      const h=.09+groveRandom()*.16,w=.011+groveRandom()*.013;
+      const q=x+.035*j*dx,s=z+.035*j*dz;
+      blades.push(q-w*dz,0,s+w*dx,q+w*dz,0,s-w*dx,q+h*.5*dx,h,s+h*.5*dz);
+      tones.push(.018,.052,.009,.026,.076,.012,.12,.26+groveRandom()*.1,.039);
+    }
+  }
+  const tuftGeo=new THREE.BufferGeometry();
+  tuftGeo.setAttribute('position',new THREE.Float32BufferAttribute(blades,3));
+  tuftGeo.setAttribute('color',new THREE.Float32BufferAttribute(tones,3));
+  tuftGeo.computeVertexNormals();
+  const tuftMat=new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide});
+  for(const [key,items] of clumps){
+    const patch=new THREE.InstancedMesh(tuftGeo,tuftMat,items.length);
+    patch.name='Herbe_'+key;
+    patch.userData.maxDistance=navigator.maxTouchPoints>0?24:45;
+    items.forEach((m,i)=>patch.setMatrixAt(i,m));
+    patch.computeBoundingBox();
+    patch.receiveShadow=true;
+    group.add(patch);
+  }
+  mask.needsUpdate=true;
   addGrandstands(group,stands.concat(terraces),balconyFans,pavementFans,waterTime,audience,boats.guests);
   for(const palm of [true,false]){
     const sites=trees.filter(t=>t.palm===palm);
