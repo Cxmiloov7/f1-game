@@ -17,7 +17,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x78b6df);
 scene.fog = new THREE.Fog(0x9bc8df, 145, 330);
 
-const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 2000);
+const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, design?3600:2000);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(pixelRatio());
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -162,12 +162,15 @@ THREE.ShaderChunk.shadowmap_pars_fragment = pcssShadowChunk.replace(
 
 // Bóveda de cielo. Se dibuja a profundidad máxima para que solo se sombreen
 // los píxeles libres y las nubes lleguen hasta el horizonte.
+const alpine=design?await import('./forest.js?v=alpine-1'):null;
 const cloudUniforms = {
+  ...(design?{uDensity:{value:alpine.cloudVolume()}}:{}),
   uTime: {value:0},
   uSun: {value:sun.position.clone().normalize()}
 };
 const cloudMaterial = new THREE.ShaderMaterial({
   uniforms:cloudUniforms,
+  defines:design?{FOREST_STEPS:mobileDevice?7:14}:{},
   side:THREE.BackSide,
   depthWrite:false,
   vertexShader:`
@@ -182,6 +185,14 @@ const cloudMaterial = new THREE.ShaderMaterial({
     varying vec3 vRay;
     uniform float uTime;
     uniform vec3 uSun;
+    #ifdef FOREST_STEPS
+      uniform highp sampler3D uDensity;
+      float vapor(vec3 p){
+        float base=texture(uDensity,p).r;
+        float detail=texture(uDensity,p*2.7).r;
+        return base*.82+detail*.18;
+      }
+    #endif
     float hash(vec2 p){
       vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
       q+=dot(q,q.yzx+33.33);
@@ -210,6 +221,25 @@ const cloudMaterial = new THREE.ShaderMaterial({
       sky+=vec3(.11,.08,.055)*glow;
       if(h>.008){
         vec2 wind=vec2(.007,.002)*uTime;
+        #ifdef FOREST_STEPS
+        // Integrate the cloud layer front to back, sampling toward the sun for shading.
+        vec3 acc=vec3(0.);
+        float trans=1.;
+        for(int i=0;i<FOREST_STEPS;i++){
+          float t=(float(i)+.5)/float(FOREST_STEPS);
+          vec3 p=ray*((.34+.125*t)/max(h,.06))+vec3(wind.x*.21,.14,wind.y*.21);
+          float rho=smoothstep(.45,.64,vapor(p)-.15*pow(abs(2.*t-1.),2.));
+          if(rho>.005){
+            float shade=smoothstep(.41,.66,texture(uDensity,p+uSun*.054).r);
+            vec3 lit=mix(vec3(1.12,1.1,1.04),vec3(.48,.59,.74),shade*(1.-.55*t));
+            float opacity=1.-exp(-rho*6./float(FOREST_STEPS));
+            acc+=trans*opacity*(lit+.17*glow);
+            trans*=1.-opacity;
+            if(trans<.025)break;
+          }
+        }
+        sky=mix(sky,sky*trans+acc,smoothstep(.045,.19,h));
+        #else
         vec2 uv=ray.xz*2.55/(h+.23)+wind+vec2(3.2,6.7);
         float density=0.;
         float light=0.;
@@ -225,6 +255,7 @@ const cloudMaterial = new THREE.ShaderMaterial({
         vec3 shade=mix(vec3(.58,.68,.79),vec3(1.05,1.04,1.01),
           clamp(light+.9*(.55-edge),0.,1.));
         sky=mix(sky,shade,density*smoothstep(.01,.14,h));
+        #endif
       }
       gl_FragColor=vec4(sky,1.);
     }
@@ -554,7 +585,7 @@ ground.receiveShadow = true;
 scene.add(ground);
 
 // CIRCUITO MODULAR DE MÓNACO.
-const monacoTrack = design ? buildCircuit(scene,asphaltTexture,grassTexture)
+const monacoTrack = design ? buildCircuit(scene,asphaltTexture,grassTexture,alpine.forest,mobileDevice)
   : (await import('./monacoTrack.js')).createMonacoTrack(scene,sunAxis);
 const curve = monacoTrack.curve;
 // Desfase entre el centro de la spline y la cara superior del asfalto.
@@ -910,7 +941,7 @@ function clearInput() {
 }
 function adjustFov() {
   const portrait=touchMode.checked && camera.aspect<1;
-  camera.fov=exterior ? (portrait?75:55) : (portrait?85:54);
+  camera.fov=exterior ? (portrait?75:design?66:55) : (portrait?85:design?65:54);
   camera.updateProjectionMatrix();
 }
 function switchCamera() {
@@ -1528,7 +1559,7 @@ function updateStep(dt, renderFrame) {
   else cockpitCameraPosition.set(0,1.43,-.012);
   car.localToWorld(cockpitCameraPosition);
   if(exterior) cockpitLookPosition.set(0,.48,-.27-2.53*Math.max(0,Math.cos(orbit))**6);
-  else cockpitLookPosition.set(0,-11.55,-42);
+  else cockpitLookPosition.set(0,design?-3.45:-11.55,-42);
   car.localToWorld(cockpitLookPosition);
   cockpitCameraUp.set(0, 1, 0).applyQuaternion(car.quaternion).normalize();
   // La cámara queda fijada al cockpit en cada frame. El suavizado en

@@ -171,10 +171,10 @@ export function setupEditor(){
 }
 
 // Pista plana con una misma línea central para geometría, colisiones e IA.
-export function buildCircuit(scene,asphalt,grass){
+export function buildCircuit(scene,asphalt,grass,forest,mobile){
   const {curve,length}=design,group=new T.Group();
   group.name='Circuito_libre';scene.add(group);
-  scene.fog=new T.FogExp2(0xb9cddd,.0017);
+  scene.fog=new T.Fog(0xb8cede,85,2100);
   const n=Math.ceil(length/1.25),step=length/n,frames=[];
   const frame=t=>{
     const p=curve.getPointAt(t),dir=curve.getTangentAt(t);
@@ -200,9 +200,7 @@ export function buildCircuit(scene,asphalt,grass){
     const m=new T.Mesh(geo,mat);m.receiveShadow=true;group.add(m);return m;
   }
   const standard=color=>new T.MeshStandardMaterial({color,roughness:.83});
-  grass.repeat.set(240,240);
-  const ground=mesh(new T.PlaneGeometry(3800,3800).rotateX(-Math.PI/2),new T.MeshStandardMaterial({map:grass,roughness:1}));
-  ground.position.y=.12;
+  const updateOcclusion=forest(group,frames,grass,mobile);
   function ribbon(low,high,y,mat,repeat=1){
     const pos=[],uv=[],idx=[];
     for(let i=0;i<=n;i++){
@@ -237,9 +235,7 @@ export function buildCircuit(scene,asphalt,grass){
     pose.position.copy(p);pose.rotation.set(0,yaw,0);pose.scale.set(w,h,d);pose.updateMatrix();
     list.push({matrix:pose.matrix.clone(),color});
   }
-  const boxes=[],trunks=[],crowns=[];
-  let seed=317;
-  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  const boxes=[];
   for(const s of [-1,1]){
     const edge=s*half;
     ribbon(edge-.31,edge+.31,.192,curb,Math.round(length/4));
@@ -252,12 +248,6 @@ export function buildCircuit(scene,asphalt,grass){
       p.lerp(q,.5);
       put(boxes,p.setY(.72),yaw,.44,1.13,d,Math.floor(i*step/12)%2?0xe4e7e3:0x314556);
       put(boxes,p.setY(1.27),yaw,.48,.1,d,0xf5f5f2);
-      if(i%5!==0)continue;
-      const site=a.p.clone().addScaledVector(a.left,s*(14+rand()*32));
-      if(nearest(site).distance<12)continue;
-      const h=3+rand()*3,r=2+rand()*2;
-      put(trunks,site.setY(h/2),0,.32,h,.32,0x79563c);
-      put(crowns,site.setY(h+1.4),rand()*6,r,r*1.32,r,[0x4c7139,0x386140,0x627c38][i%3]);
     }
   }
   const start=frames[0],yaw=Math.atan2(start.dir.x,start.dir.z);
@@ -274,11 +264,9 @@ export function buildCircuit(scene,asphalt,grass){
   const redLampMaterial=new T.MeshStandardMaterial({color:0x701420,emissive:0xff0000,emissiveIntensity:2.8});
   for(let i=-2;i<=2;i++)mesh(new T.SphereGeometry(.24,12,8),redLampMaterial).position.copy(start.p).addScaledVector(start.left,i*.85).addScaledVector(start.dir,-.4).setY(6.54);
   batch(new T.BoxGeometry(),standard(0xffffff),boxes,'Barreras y parrilla');
-  batch(new T.CylinderGeometry(.65,1,1,7),standard(0xffffff),trunks,'Troncos');
-  batch(new T.DodecahedronGeometry(1,1),standard(0xffffff),crowns,'Árboles');
   const bounds=new T.Box3().setFromPoints(frames.map(f=>f.p)),center=bounds.getCenter(new T.Vector3());
   const zoom=Math.min(360/(bounds.max.x-bounds.min.x),164/(bounds.max.z-bounds.min.z));
   return {curve,group,road,redLampMaterial,getNearestTrackPoint:nearest,
     project:p=>[200+(p.x-center.x)*zoom,100+(p.z-center.z)*zoom],
-    updateWater(){},updateOcclusion(){}};
+    updateWater(){},updateOcclusion};
 }

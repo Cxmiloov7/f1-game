@@ -212,7 +212,7 @@
   <script type="importmap">
     {
       "imports": {
-        "./circuitLab.js": "./circuitLab.js?v=grid-2",
+        "./circuitLab.js": "./circuitLab.js?v=alpine-1",
         "./monacoTrack.js": "./monacoTrack.js?v=lawn-1",
         "./autoF1.js": "./autoF1.js?v=debris-1",
         "./pbr.js": "./pbr.js?v=grid-2",
@@ -352,7 +352,7 @@
         notice.textContent='Cargando el circuito y los monoplazas…';
         document.getElementById('menuPanel').inert=true;
         try{
-          const game=await import('./main.js?v=grid-2');
+          const game=await import('./main.js?v=alpine-1');
           game.startRace();
         }catch(error){
           document.getElementById('menuPanel').inert=false;
