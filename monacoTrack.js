@@ -1072,11 +1072,10 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   const beauRivageGantry=ring=>
     ring.every((v,i)=>i%2 ? v>=219 && v<=239 : v>=-183 && v<=-96) ||
     ring.every((v,i)=>i%2 ? v>=181 && v<=216 : v>=-154 && v<=-57);
+  const vacantPlot=ring=>beauRivageGantry(ring)||chicaneTowers(ring)||clearRivage(ring)||
+    ring.every((v,i)=>i%2 ? v>=259 && v<=275 : v>=-410 && v<=-334);
   for (const [id,[height,ring,inside]] of footprints.entries()) {
-    if(beauRivageGantry(ring)) continue;
-    if(chicaneTowers(ring)) continue;
-    if(clearRivage(ring)) continue;
-    if(ring.every((v,i)=>i%2 ? v>=259 && v<=275 : v>=-410 && v<=-334)) continue;
+    if(vacantPlot(ring))continue;
     const pts = outline(ring);
     const center = new THREE.Box2().setFromPoints(pts).getCenter(new THREE.Vector2());
     const nearest=nearestEnvironmentSample(center.x,center.y);
@@ -1209,13 +1208,18 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     group.add(mesh);
   }
   districts.clear();
-  const plots=footprints.filter(([,ring])=>!clearRivage(ring)).map(([,ring])=>new THREE.Box2().setFromPoints(outline(ring)).expandByScalar(1.8))
+  const vacantBoxes=new Set();
+  const plots=footprints.filter(([,ring])=>!clearRivage(ring)).map(([,ring])=>{
+    const box=new THREE.Box2().setFromPoints(outline(ring)).expandByScalar(1.8);
+    if(vacantPlot(ring))vacantBoxes.add(box);
+    return box;
+  })
     .filter(box=>{const p=box.getCenter(new THREE.Vector2());
       return nearestEnvironmentSample(p.x,p.y).distance<48+box.getSize(new THREE.Vector2()).length()/2;});
   const testPoint=new THREE.Vector2();
-  function hasBuilding(x,z,radius=0){
+  function hasBuilding(x,z,radius=0,allowVacant=false){
     testPoint.set(x,z);
-    return plots.some(box=>box.distanceToPoint(testPoint)<=radius);
+    return plots.some(box=>box.distanceToPoint(testPoint)<=radius&&(!allowVacant||!vacantBoxes.has(box)));
   }
   // Comprobar el radio completo contra todos los tramos, incluidos los
   // ramales próximos de una horquilla. Se reserva un margen de interpolación.
@@ -1245,9 +1249,9 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     probe.set(x,0,z);
     return reserved.some(line=>line.closestPointToPoint(probe,true,closest).distanceToSquared(probe)<(r+1.6)**2);
   }
-  function freeSite(p,radius){
+  function freeSite(p,radius,allowVacant=false){
     if(inPortStand(p.x,p.z,radius)) return false;
-    if(atSea(p.x,p.z)||hasBuilding(p.x,p.z,radius)||
+    if(atSea(p.x,p.z)||hasBuilding(p.x,p.z,radius,allowVacant)||
        Math.hypot(p.x-casinoCenter.x,p.z-casinoCenter.z)<28+radius) return false;
     for(let i=0;i<collisionSegments.length;i++){
       const {a,b,halfWidth}=collisionSegments[i];
@@ -1561,9 +1565,9 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
   // Semilla independiente para conservar la vegetación del resto de la vuelta.
   let groveSeed=589;
   const groveRandom=()=>((groveSeed=Math.imul(groveSeed,1664525)+1013904223>>>0)/4294967296);
-  function blockedGroveSite(p,radius){
+  function blockedGroveSite(p,radius,allowVacant=false){
     const {x,z}=p;
-    return !freeSite(p,radius)||garageBounds.distanceToPoint(p)<radius||
+    return !freeSite(p,radius,allowVacant)||garageBounds.distanceToPoint(p)<radius||
           pitSamples.some(q=>Math.hypot(x-q.x,z-q.z)<radius+4)||
           stands.some(s=>Math.hypot(x-s.center.x,z-s.center.z)<5.4+radius)||
           lampCandidates.some(q=>Math.hypot(x-q.x,z-q.z)<radius+.8);
@@ -1723,6 +1727,76 @@ export function createMonacoTrack(scene,solarDirection=new THREE.Vector3(-35,55,
     rails.forEach((matrix,i)=>steel.setMatrixAt(i,matrix));
     group.add(deck,steel);
   }
+  // Completar ambos márgenes después de reservar el público y el mobiliario.
+  // La máscara de calles usa la misma proyección que el suelo urbano.
+  function plantCircuitEdges(){
+    const roads=document.createElement('canvas');
+    roads.width=Math.ceil(terrainWidth);
+    roads.height=Math.ceil(terrainDepth);
+    const ctx=roads.getContext('2d');
+    const ox=terrainWidth/2-terrainCenterX, oz=terrainDepth/2-terrainCenterZ;
+    ctx.translate(ox,oz);
+    ctx.scale(scale,scale);
+    ctx.lineCap=ctx.lineJoin='round';
+    for(const [width,foot,path,closed] of streets){
+      ctx.beginPath();
+      for(let i=0;i<path.length;i+=2)ctx.lineTo(path[i],path[i+1]);
+      if(closed)ctx.closePath();
+      ctx.lineWidth=width+.8;
+      ctx.stroke();
+    }
+    const mask=ctx.getImageData(0,0,roads.width,roads.height).data;
+    const hotelBounds=new THREE.Box2().setFromPoints(outline(fairmont.outer));
+    // Índice local para evitar comparar cada candidato con todo el arbolado.
+    const cells=new Map();
+    const key=(x,z)=>x*4096+z;
+    function register(t){
+      const id=key(Math.floor(t.x/6),Math.floor(t.z/6));
+      if(!cells.has(id))cells.set(id,[]);
+      cells.get(id).push(t);
+    }
+    trees.forEach(register);
+    function tooClose(x,z,gap){
+      const a=Math.floor(x/6),b=Math.floor(z/6);
+      for(let i=a-1;i<=a+1;i++)for(let j=b-1;j<=b+1;j++){
+        if(cells.get(key(i,j))?.some(t=>(t.x-x)**2+(t.z-z)**2<Math.max(gap,t.palm?4.2:3.1)**2))return true;
+      }
+      return false;
+    }
+    let seed=3857;
+    const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+    // Primera línea, segunda línea y huecos estrechos junto a la valla.
+    const rows=[
+      [6,4.2,1.1,.54],[10.8,4.4,1.35,.62],[15.3,5,1.5,.59],
+      [4,3.1,.68,.2],[8,3.2,.9,.45],[13,3.4,1,.55],[18,4.2,1.25,.72]
+    ];
+    for(const [offset,step,minWidth,variation] of rows){
+      for(const side of [-1,1]){
+        for(let m=random()*step;m<3337;m+=step+random()*.85){
+          if(m>1600&&m<1925)continue;
+          // El lado del agua conserva las vistas a los amarres.
+          if(side===1 && m>=2010 && m<2710)continue;
+          const f=getFrameAtDistance(m/3337);
+          const p=f.center.clone().addScaledVector(f.lateral,side*(f.width+offset+random()*.9));
+          const {x,z}=p;
+          if(mask[4*(Math.floor(z+oz)*roads.width+Math.floor(x+ox))+3]>96)continue;
+          const width=minWidth+random()*variation,radius=2.65*width;
+          if(tooClose(x,z,Math.max(3.1,radius*.85)))continue;
+          const y=terrainY(x,z);
+          if(Math.abs(y-p.y)>offset*.45+1.2)continue;
+          testPoint.set(x,z);
+          if(poolBounds.distanceToPoint(testPoint)<radius||hotelBounds.distanceToPoint(testPoint)<radius||
+             mediaSites.some(t=>Math.hypot(t.center.x-x,t.center.z-z)<8+radius)||
+             garden.some(t=>Math.hypot(t.x-x,t.z-z)<t.radius+radius)||
+             blockedGroveSite(p,radius,true))continue;
+          const tree={x,y,z,palm:false,width,height:.53+width*(.53+random()*.36)};
+          trees.push(tree);
+          register(tree);
+        }
+      }
+    }
+  }
+  plantCircuitEdges();
   addGrandstands(group,stands.concat(terraces),balconyFans,pavementFans,waterTime,audience,boats.guests);
   for(const palm of [true,false]){
     const sites=trees.filter(t=>t.palm===palm);
