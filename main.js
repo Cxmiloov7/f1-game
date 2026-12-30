@@ -36,7 +36,7 @@ pmremGenerator.dispose();
 document.body.appendChild(renderer.domElement);
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.22, 0.55, 1.05);
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.15, 0.5, 1.12);
 composer.addPass(bloomPass);
 // Comprimir suavemente las altas luces del render HDR sin oscurecer el asfalto.
 composer.addPass(new ShaderPass({
@@ -49,14 +49,19 @@ composer.addPass(new ShaderPass({
       vec4 color=texture2D(tDiffuse,vUv);
       vec3 excess=max(color.rgb-.73,vec3(0.));
       color.rgb=min(color.rgb,vec3(.73))+.27*(1.-exp(-excess/.27));
-      color.rgb=pow(max(color.rgb,vec3(0.)),vec3(.64));
+      // Ajuste final de la escena. Conservar la luminosidad y el color
+      // de las sombras al suavizar los tonos intensos a plena luz.
+      color.rgb=pow(max(color.rgb,vec3(0.)),vec3(.61));
+      float luma=dot(color.rgb,vec3(.2126,.7152,.0722));
+      float saturation=mix(.88,.79,smoothstep(.04,.42,luma));
+      color.rgb=mix(vec3(luma),color.rgb,saturation);
       gl_FragColor=color;
     }`
 }));
 
 // ILUMINACIÓN
-scene.add(new THREE.HemisphereLight(0xffedcf, 0x40513b, 2.15));
-const sun = new THREE.DirectionalLight(0xffe6c4, 2.78);
+scene.add(new THREE.HemisphereLight(0xeaf2ff, 0x59574f, 2.05));
+const sun = new THREE.DirectionalLight(0xffefd9, 2.65);
 sun.position.set(-35, 55, 25);
 sun.castShadow = true;
 sun.shadow.mapSize.setScalar(mobileDevice ? 1024 : 3072);
@@ -201,7 +206,7 @@ const cloudMaterial = new THREE.ShaderMaterial({
       vec3 ray=normalize(vRay);
       float h=max(ray.y,0.);
       float glow=pow(max(dot(ray,uSun),0.),12.);
-      vec3 sky=mix(vec3(.77,.865,.94),vec3(.19,.52,.82),smoothstep(.0,.77,pow(h,.54)));
+      vec3 sky=mix(vec3(.77,.865,.94),vec3(.18,.43,.72),smoothstep(.0,.77,pow(h,.54)));
       sky+=vec3(.11,.08,.055)*glow;
       if(h>.008){
         vec2 wind=vec2(.007,.002)*uTime;
@@ -575,6 +580,8 @@ function fitDriver(cockpit,wheel,team){
   const fabric=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.82});
   const black=0x171a21,grip=0x323743,white=0xf2f3ef;
   const arms=[];
+  const upperLength=.315, forearmLength=.279;
+  const pole=new THREE.Vector3();
   const axis=new THREE.Vector3(0,0,1);
   const direction=new THREE.Vector3();
   for(const s of [-1,1]){
@@ -619,39 +626,61 @@ function fitDriver(cockpit,wheel,team){
     glove.name=s<0?'Guante_izquierdo':'Guante_derecho';
     wheel.add(glove);
 
-    // Manga cónica con puño, costuras y bandas de la escudería.
-    const profile=[[0,.034,black],[.045,.043,black],[.065,.044,white],
-      [.08,.044,black],[.15,.048,black],[.165,.049,team.detalle],
-      [.182,.05,team.principal],[.25,.051,team.principal],[.27,.053,white],
-      [.285,.053,team.principal],[.34,.052,team.principal],[.38,.055,team.principal],
-      [.43,.054,team.principal],[.7,.066,team.principal],[1,.075,team.principal]];
-    const sleeveGeo=new THREE.LatheGeometry(profile.map(([z,r])=>new THREE.Vector2(r,z)),24);
-    sleeveGeo.rotateX(Math.PI/2);
-    const bands=[];
-    for(let j=0;j<=24;j++){
-      for(const [,,tint] of profile){
+    // Cada manga se construye en metros sobre el eje Z local. Los extremos
+    // redondeados se solapan en las articulaciones al flexionar el codo.
+    function segment(name,length,profile){
+      const points=profile.map(([t,r])=>new THREE.Vector2(r,t*length));
+      const geometry=new THREE.LatheGeometry(points,24);
+      geometry.rotateX(Math.PI/2);
+      const bands=[];
+      for(let i=0;i<=24;i++)for(const [,,tint] of profile){
         color.setHex(tint);
         bands.push(color.r,color.g,color.b);
       }
+      geometry.setAttribute('color',new THREE.Float32BufferAttribute(bands,3));
+      const mesh=new THREE.Mesh(geometry,fabric);
+      mesh.name=name+(s<0?'_izquierda':'_derecha');
+      cockpit.add(mesh);
+      return mesh;
     }
-    sleeveGeo.setAttribute('color',new THREE.Float32BufferAttribute(bands,3));
-    const sleeve=new THREE.Mesh(sleeveGeo,fabric);
-    sleeve.name=s<0?'Manga_izquierda':'Manga_derecha';
-    cockpit.add(sleeve);
-    arms.push({s,sleeve,wrist:new THREE.Vector3(s*.19,-.022,.042),
-      elbow:new THREE.Vector3(s*.278,.86,-.68)});
+    const suit=team.principal;
+    const sleeve=segment('Manga',forearmLength,[
+      [-.09,0,black],[-.055,.027,black],[0,.036,black],[.065,.041,black],
+      [.08,.042,white],[.105,.042,white],[.12,.043,black],[.2,.045,black],
+      [.22,.046,team.detalle],[.245,.047,suit],[.29,.049,suit],
+      [.32,.047,suit],[.35,.051,suit],[.49,.055,suit],[.63,.058,suit],
+      [.76,.059,suit],[.81,.056,suit],[.86,.059,suit],[.91,.055,suit],
+      [1,.057,suit],[1.09,.051,suit],[1.16,.033,suit],[1.2,0,suit]
+    ]);
+    const upper=segment('Brazo',upperLength,[
+      [-.21,0,suit],[-.17,.043,suit],[-.1,.063,suit],[0,.071,suit],
+      [.24,.073,suit],[.33,.071,suit],[.35,.071,white],[.39,.07,white],
+      [.41,.07,suit],[.58,.067,suit],[.73,.063,suit],[.79,.059,suit],
+      [.84,.062,suit],[.89,.057,suit],[.94,.059,suit],[1,.057,suit],
+      [1.08,.051,suit],[1.15,.032,suit],[1.18,0,suit]
+    ]);
+    const shoulder=new THREE.Vector3(s*.182,.95,-.59);
+    upper.position.copy(shoulder);
+    arms.push({s,sleeve,upper,shoulder,elbow:new THREE.Vector3(),
+      gripPoint:new THREE.Vector3(s*.19,-.022,.042)});
   }
   return steer=>{
-    wheel.rotation.z=steer*.88;
+    wheel.rotation.z=THREE.MathUtils.clamp(steer,-1,1)*.88;
     wheel.updateMatrix();
-    for(const {s,sleeve,wrist,elbow} of arms){
-      sleeve.position.copy(wrist).applyMatrix4(wheel.matrix);
-      // El codo se eleva al subir la mano y acompaña el giro hacia dentro.
-      elbow.y=.72+.055*s*steer;
-      elbow.x=s*(.278-.055*steer*steer);
-      direction.subVectors(elbow,sleeve.position);
-      sleeve.scale.z=direction.length();
-      sleeve.quaternion.setFromUnitVectors(axis,direction.normalize());
+    for(const {s,sleeve,upper,shoulder,elbow,gripPoint} of arms){
+      const wrist=sleeve.position.copy(gripPoint).applyMatrix4(wheel.matrix);
+      // Cinemática inversa de dos segmentos. El codo se sitúa en el círculo
+      // de intersección de las esferas centradas en hombro y muñeca.
+      direction.subVectors(wrist,shoulder);
+      const distance=direction.length();
+      direction.divideScalar(distance);
+      const along=(upperLength**2-forearmLength**2+distance**2)/(2*distance);
+      const bend=Math.sqrt(Math.max(0,upperLength**2-along**2));
+      // Flexión hacia abajo y ligeramente hacia fuera dentro del habitáculo.
+      pole.set(s*.48,-1,0).projectOnPlane(direction).normalize();
+      elbow.copy(shoulder).addScaledVector(direction,along).addScaledVector(pole,bend);
+      upper.quaternion.setFromUnitVectors(axis,direction.subVectors(elbow,shoulder).normalize());
+      sleeve.quaternion.setFromUnitVectors(axis,direction.subVectors(elbow,wrist).normalize());
     }
   };
 }
