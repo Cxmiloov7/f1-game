@@ -1055,12 +1055,17 @@ function place(auto, meters, lane){
 function resetCar() {
   clearInput();
   raceAudio?.reset();
+  car.userData.repair();
+  drsButton.disabled=false;
   car.userData.bankAngle = 0;
   Object.assign(state,{yaw:place(car,-144,2.4), speed:0, slip:0, steer:0, turbo:100, meters:-144,
     lastT:1-144/lengthM, lap:0, time:0, best:Infinity, finished:false, running:false});
   rivalesIA.forEach((r,i)=>{
     r.meters = -14*(1+Math.floor(i/2)) + (i%2 ? -4 : 4);
     r.velocidad=0;
+    r.auto.userData.repair();
+    r.shove=0;
+    r.offset=0;
     place(r.auto,r.meters,r.lane);
   });
 }
@@ -1117,11 +1122,21 @@ const rivalFront = new THREE.Vector3();
 const rivalRight = new THREE.Vector3();
 const separation = new THREE.Vector3();
 
-function resolveImpact(normal, depth, surfaceSpeed, restitution) {
+function resolveImpact(normal, depth, surfaceSpeed, restitution, rival=null) {
   car.position.addScaledVector(normal, depth + 0.002);
   const closing = surfaceSpeed - velocity.dot(normal);
   if (closing <= 0) return;
   raceAudio?.impact(closing);
+  if(closing>=3){
+    // La normal señala el lado libre del jugador y el lado golpeado del rival.
+    car.userData.hit(-normal.dot(chassisFront),-normal.dot(chassisRight),closing);
+    if(rival){
+      rival.auto.userData.hit(normal.dot(rivalFront),normal.dot(rivalRight),closing);
+      const impulse=Math.min(12,closing*.46);
+      rival.velocidad=Math.max(0,rival.velocidad-impulse*normal.dot(rivalFront));
+      rival.shove=THREE.MathUtils.clamp(rival.shove+impulse*normal.dot(rivalRight),-4,4);
+    }
+  }
   // Evita vibraciones al mantener el volante contra la valla.
   const bounce = restitution * THREE.MathUtils.smoothstep(closing, 0.4, 2.5);
   velocity.addScaledVector(normal, closing * (1 + bounce));
@@ -1157,7 +1172,7 @@ function moveCar(dt) {
     if (overlapX <= 0 || overlapZ <= 0) continue;
     const sideHit = overlapX < overlapZ;
     contactNormal.copy(sideHit ? rivalRight : rivalFront).multiplyScalar((sideHit ? x : z) < 0 ? -1 : 1);
-    resolveImpact(contactNormal, Math.min(overlapX, overlapZ), rival.velocidad * rivalFront.dot(contactNormal), 0.22);
+    resolveImpact(contactNormal, Math.min(overlapX, overlapZ), rival.velocidad * rivalFront.dot(contactNormal), 0.22, rival);
   }
 
   let track = monacoTrack.getNearestTrackPoint(car.position);
@@ -1191,11 +1206,12 @@ function updateStep(dt, renderFrame) {
   const backward = keys.s || keys.arrowdown || held.has('s');
   const left = Boolean(keys.a || keys.arrowleft || held.has('a'));
   const right = Boolean(keys.d || keys.arrowright || held.has('d'));
-  const turboActive = Boolean(forward && (keys[' '] || touchDRS) && state.turbo > 0 && dt);
+  const damage=car.userData.damage;
+  const turboActive = Boolean(!damage.drsLocked && forward && (keys[' '] || touchDRS) && state.turbo > 0 && dt);
 
   const maxSpeed = 87;
   const maxReverseSpeed = 8;
-  const engineAcceleration = (turboActive ? 14 : 11.5) - 0.00175 * state.speed ** 2;
+  const engineAcceleration = (turboActive ? 14 : 11.5) - 0.00175 * (1+.27*damage.rear+.12*damage.suspension) * state.speed ** 2;
   const brakeDeceleration = 31;
 
   // Acelerar y frenar a la vez aplica freno, como en un monoplaza real.
@@ -1229,7 +1245,8 @@ function updateStep(dt, renderFrame) {
   state.steer = THREE.MathUtils.damp(state.steer, targetSteer, 10, steeringDt);
   const speedFactor = THREE.MathUtils.clamp(Math.abs(state.speed) / maxSpeed, 0, 1);
   const maxFrontWheelAngle = Math.min(0.55, Math.atan(3.55 * (23 + 0.004 * state.speed ** 2) / Math.max(1, state.speed ** 2)));
-  const frontWheelAngle = state.steer * maxFrontWheelAngle;
+  const grip=1-.23*damage.understeer*speedFactor-.13*damage.suspension;
+  const frontWheelAngle = state.steer * maxFrontWheelAngle * grip;
 
   // Modelo bicicleta: la velocidad y el ángulo de las ruedas delanteras
   // determinan la velocidad real de giro del chasis. En parado no hay giro.
@@ -1272,17 +1289,21 @@ function updateStep(dt, renderFrame) {
 
   // Los 19 rivales recorren la pista y animan sus neumáticos.
   for (const [index,rival] of rivalesIA.entries()) {
-    const target = paceTable[Math.floor((rival.meters % 3337 + 3337) % 3337)] * rival.pace;
+    const wear=rival.auto.userData.damage;
+    const target = paceTable[Math.floor((rival.meters % 3337 + 3337) % 3337)] * rival.pace * (1-.09*wear.understeer-.10*wear.suspension-.12*wear.rear);
     rival.velocidad = Math.min(target,rival.velocidad + 9*dt);
     const leader = rivalesIA[index-2];
     let clearance = leader ? leader.meters-rival.meters-7 : Infinity;
     const gap = (state.meters - rival.meters + 4*lengthM) % lengthM;
-    if (gap < 25 && Math.abs(nearestTrack.lateralDistance-rival.lane)<2.4) {
+    if (gap < 25 && Math.abs(nearestTrack.lateralDistance-rival.lane-rival.offset)<2.4) {
       clearance = Math.min(clearance,gap-7);
     }
     if(dt) rival.velocidad = Math.min(rival.velocidad,Math.max(0,clearance/dt));
     rival.meters += rival.velocidad * dt;
-    place(rival.auto,rival.meters,rival.lane);
+    // La izquierda de la spline es el eje opuesto a la derecha del coche.
+    rival.offset=THREE.MathUtils.clamp((rival.offset+rival.shove*dt)*Math.exp(-1.6*dt),-.85,.85);
+    rival.shove*=Math.exp(-4*dt);
+    place(rival.auto,rival.meters,rival.lane+rival.offset);
     const d = rival.auto.position.distanceToSquared(car.position);
     rival.auto.visible = d < 240**2;
     rival.auto.userData.setDetail(d < 42**2);
@@ -1292,7 +1313,9 @@ function updateStep(dt, renderFrame) {
   }
 
   if (!renderFrame) return;
-  car.userData.flapDRS.rotation.x = turboActive ? -0.35 : 0;
+  if(damage.drsLocked && touchDRS)setDRS(false);
+  if(drsButton.disabled!==damage.drsLocked)drsButton.disabled=damage.drsLocked;
+  car.userData.flapDRS.rotation.x = turboActive && !damage.drsLocked ? -0.35 : 0;
 
   const kmh = Math.round(Math.hypot(state.speed, state.slip) * 3.6);
   speedElement.innerHTML = kmh + ' <span>KM/H</span>';
@@ -1317,7 +1340,7 @@ function updateStep(dt, renderFrame) {
   turboBar.style.width = state.turbo + '%';
   dashGear.textContent=selectedGear;
   dashBest.textContent=Number.isFinite(state.best)?formatTime(state.best):'--:--.---';
-  dashBoost.textContent=(turboActive?'DRS ON ':'DRS ')+Math.round(state.turbo)+'%';
+  dashBoost.textContent=damage.drsLocked?'DRS OFF':(turboActive?'DRS ON ':'DRS ')+Math.round(state.turbo)+'%';
   const rank = 1 + rivalesIA.filter(r=>r.meters > state.meters).length;
   const label = state.finished ? 'META' : state.lap ? 'VUELTA '+state.lap+' / '+laps : 'SALIDA';
   const raceLabel=touchMode.checked
@@ -1325,6 +1348,11 @@ function updateStep(dt, renderFrame) {
     : 'P'+rank+' / 20    '+label+'    ';
   raceInfo.textContent=raceLabel+formatTime(state.time)+
     (isFinite(state.best) ? '\nMEJOR   '+formatTime(state.best) : '');
+  const alerts=[];
+  if(damage.understeer)alerts.push('ALA DEL.');
+  if(damage.rear)alerts.push(damage.drsLocked?'TRAS. · SIN DRS':'ALA TRAS.');
+  if(damage.suspension)alerts.push('SUSP.');
+  if(alerts.length)raceInfo.textContent+='\nDAÑO · '+alerts.join(' / ');
   drawMap();
   followShadows(car.position);
   updateContacts();

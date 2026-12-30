@@ -268,6 +268,7 @@ function bodywork(cfg){
     [0,1.098,-.978],[.233,1.118,-.73],[.309,1.06,-.33],[.32,.86,-.1]],.027);
   pilot.tube(S,[[-.104,1.073,-.456],[0,1.121,-.394],[.104,1.073,-.456]],.013);
   pilot.strut(graphite,[0,.78,-1.078],[0,1.1,-.979],.028);
+  const front=[batch(),batch()],mirrors=[batch(),batch()],rearWing=batch();
   // Alerón delantero de cuatro planos con extremos elevados.
   for(let i=0;i<4;i++){
     const span=[];
@@ -276,16 +277,17 @@ function bodywork(cfg){
       span.push([x,.105+i*.041+.06*r**4+.018*Math.cos(r*8),
         -3.04+.126*i+.104*r*r,(i===0?.205:.148)*(1-.19*r),.017]);
     }
-    base.add(aerofoil(span),i===2?P:graphite);
+    front[0].add(aerofoil(span.slice(0,6)),i===2?P:graphite);
+    front[1].add(aerofoil(span.slice(5)),i===2?P:graphite);
   }
   // Alerón trasero, actuador central y ala inferior.
   const span=[-.58,-.524,-.414,0,.414,.524,.58];
-  base.add(aerofoil(span.map(x=>[x,.802+.14*x*x,2.137,.36,.05])),graphite);
-  base.add(aerofoil(span.map(x=>[x,.432+.21*x*x,2.06,.235,.029])),graphite);
+  rearWing.add(aerofoil(span.map(x=>[x,.802+.14*x*x,2.137,.36,.05])),graphite);
+  rearWing.add(aerofoil(span.map(x=>[x,.432+.21*x*x,2.06,.235,.029])),graphite);
   flap.box(darkWing?graphite:P,0,0,.024,1.114,.193,.063,-.34);
   flap.box(S,0,.089,.008,1.108,.019,.071,-.34);
-  fine.box(graphite,0,.998,2.103,.059,.08,.262,.14);
-  fine.strut(alloy,[0,.99,2.174],[0,.94,2.318],.013);
+  rearWing.box(graphite,0,.998,2.103,.059,.08,.262,.14);
+  rearWing.strut(alloy,[0,.99,2.174],[0,.94,2.318],.013);
   for(const s of [-1,1]){
     // Pontones anchos con boca negra, hombro alto y canal inferior.
     const pod=[[-.994,.553,.212,.454,.677],[-.91,.558,.26,.352,.72],
@@ -304,19 +306,20 @@ function bodywork(cfg){
     base.tube(graphite,[[s*.68,.123,-1.28],[s*.97,.119,-.95],[s*.984,.123,.72],[s*.914,.15,1.1]],.027);
     for(let i=0;i<3;i++) fine.box(graphite,s*(.49+i*.166),.177,-1.092,.013,.14,.295,0,-s*.29);
     body.tube(P,[[s*.326,.754,-.9],[s*.356,.806,-.62],[s*.33,.855,-.278],[s*.245,.932,-.097]],.049);
-    base.strut(graphite,[s*.263,.725,-.963],[s*.674,.819,-1.052],.018);
-    base.strut(graphite,[s*.62,.698,-.938],[s*.655,.81,-1.038],.014);
-    body.add(shell([[-1.136,s*.685,.077,.79,.856],[-1.091,s*.685,.111,.779,.869],
+    const sideIndex=s<0?0:1;
+    mirrors[sideIndex].strut(graphite,[s*.263,.725,-.963],[s*.674,.819,-1.052],.018);
+    mirrors[sideIndex].strut(graphite,[s*.62,.698,-.938],[s*.655,.81,-1.038],.014);
+    mirrors[sideIndex].add(shell([[-1.136,s*.685,.077,.79,.856],[-1.091,s*.685,.111,.779,.869],
       [-1.008,s*.685,.112,.782,.865]],.45,12),P);
-    fine.box(0x7997a9,s*.685,.823,-1.003,.191,.06,.009);
+    mirrors[sideIndex].box(0x7997a9,s*.685,.823,-1.003,.191,.06,.009);
     // Placas terminales y soportes del alerón trasero.
-    body.add(shell([[-3.105,s*.984,.015,.08,.176],[-2.96,s*.984,.017,.078,.279],
+    front[sideIndex].add(shell([[-3.105,s*.984,.015,.08,.176],[-2.96,s*.984,.017,.078,.279],
       [-2.656,s*.984,.017,.1,.366],[-2.51,s*.984,.012,.183,.31]],.29,8),P);
-    fine.box(D,s*.986,.289,-2.786,.036,.024,.271,-.26);
-    body.add(shell([[1.941,s*.577,.016,.59,.767],[2.039,s*.577,.022,.465,.909],
+    front[sideIndex].box(D,s*.986,.289,-2.786,.036,.024,.271,-.26);
+    rearWing.add(shell([[1.941,s*.577,.016,.59,.767],[2.039,s*.577,.022,.465,.909],
       [2.295,s*.577,.022,.472,1.037],[2.428,s*.577,.016,.739,1.02]],.32,8),P);
-    base.strut(graphite,[s*.127,.31,1.853],[s*.145,.807,2.168],.031,1.7);
-    fine.box(D,s*.58,.773,2.402,.042,.128,.024);
+    rearWing.strut(graphite,[s*.127,.31,1.853],[s*.145,.807,2.168],.031,1.7);
+    rearWing.box(D,s*.58,.773,2.402,.042,.128,.024);
     // Triángulos superiores e inferiores, dirección y tirantes diagonales.
     for(const z of [-1.92,1.63]){
       for(const y of [.247,.494]){
@@ -332,7 +335,9 @@ function bodywork(cfg){
   fine.add(new THREE.TorusGeometry(.071,.012,7,22),0xa18967,0,.434,2.051);
   fine.add(new THREE.CylinderGeometry(.068,.069,.207,18).rotateX(pi/2),black,0,.434,1.945);
   base.box(black,0,.271,2.189,.154,.2,.079);
-  return {body:body.build(),base:base.build(),fine:fine.build(),pilot:pilot.build(),flap:flap.build()};
+  return {front:front.map(b=>b.build().translate(0,-.16,2.88)),
+    mirrors:mirrors.map((b,i)=>b.build().translate((i?-.263:.263),-.725,.963)),
+    rearWing:rearWing.build().translate(0,-.31,-1.853),body:body.build(),base:base.build(),fine:fine.build(),pilot:pilot.build(),flap:flap.build()};
 }
 
 const radius=.36;
@@ -458,8 +463,18 @@ export function crearAutoF1(escuderiaId='ferrari',driver=1){
   mesh(auto,'suelo_suspension',g.base,carbon);
   const details=mesh(auto,'detalles',g.fine,carbon,false);
   const pilot=mesh(auto,'piloto_halo',g.pilot,paint);
-  const flapDRS=mesh(auto,'flapDRS',g.flap,paint);
-  flapDRS.position.set(0,.94,2.312);
+  const rearWing=mesh(auto,'aleron_trasero',g.rearWing,carbon);
+  rearWing.position.set(0,.31,1.853);
+  const flapDRS=mesh(rearWing,'flapDRS',g.flap,paint);
+  flapDRS.position.set(0,.94,2.312).sub(rearWing.position);
+  const front=[],mirrors=[];
+  for(const i of [0,1]){
+    const side=i?'derecho':'izquierdo';
+    front[i]=mesh(auto,'aleron_'+side,g.front[i],carbon);
+    front[i].position.set(0,.16,-2.88);
+    mirrors[i]=mesh(auto,'espejo_'+side,g.mirrors[i],paint);
+    mirrors[i].position.set(i?.263:-.263,.725,-.963);
+  }
   const rain=mesh(auto,'luz_lluvia',new THREE.BoxGeometry(.097,.139,.013),light,false);
   rain.position.set(0,.269,2.234);
   const numberMat=markings(number,cfg);
@@ -471,9 +486,9 @@ export function crearAutoF1(escuderiaId='ferrari',driver=1){
   for(const s of [-1,1]){
     const panel=sidePanel(team,s,cfg);
     close.push(mesh(auto,'franja_lateral',panel.geometry,panel.material,false));
-    const tag=mesh(auto,'numero_lateral',new THREE.PlaneGeometry(.476,.122),numberMat,false);
+    const tag=mesh(rearWing,'numero_lateral',new THREE.PlaneGeometry(.476,.122),numberMat,false);
     tag.rotation.y=s*pi/2;
-    tag.position.set(s*.602,.737,2.212);
+    tag.position.set(s*.602,.737,2.212).sub(rearWing.position);
     tag.scale.x=.80;
     close.push(tag);
   }
@@ -507,7 +522,47 @@ export function crearAutoF1(escuderiaId='ferrari',driver=1){
       (front?ruedasDelanteras:ruedasTraseras).push(pivot);
     }
   }
-  auto.userData={escuderiaId:team,configuracion:{...cfg},ruedasDelanteras,ruedasTraseras,
+  // Solo se modifican transformaciones locales. Las geometrías y materiales
+  // compartidos por los dos coches del equipo permanecen intactos.
+  const damage={front:[0,0],side:[0,0],rear:0};
+  function refreshDamage(){
+    for(const i of [0,1]){
+      const sign=i?1:-1,f=damage.front[i],s=damage.side[i];
+      front[i].visible=f<1;
+      front[i].rotation.set(0,-sign*.18*f,sign*.32*f);
+      mirrors[i].visible=s<1;
+      mirrors[i].rotation.set(0,-sign*.61*s,-sign*.22*s);
+      ruedasDelanteras[i].rotation.z=sign*.145*s;
+      ruedasTraseras[i].rotation.z=sign*.075*s;
+    }
+    rearWing.visible=damage.rear<1;
+    rearWing.rotation.set(.24*damage.rear,0,.13*damage.rear);
+    damage.understeer=(damage.front[0]+damage.front[1])*.5;
+    damage.suspension=Math.max(...damage.side);
+    damage.drsLocked=damage.rear>=.58;
+    if(damage.drsLocked)flapDRS.rotation.x=0;
+  }
+  function repair(){
+    damage.front.fill(0);damage.side.fill(0);damage.rear=0;
+    flapDRS.rotation.x=0;
+    refreshDamage();
+  }
+  function hit(longitudinal,lateral,closing){
+    if(closing<3)return;
+    const amount=Math.min(1,.12+(closing-3)/18);
+    const side=lateral>0?1:0;
+    const add=(parts,i,force)=>{parts[i]=Math.min(1,parts[i]+force);};
+    if(longitudinal>.22){
+      add(damage.front,side,amount);
+      if(Math.abs(lateral)<.34)add(damage.front,1-side,amount);
+    }else if(longitudinal<-.32){
+      damage.rear=Math.min(1,damage.rear+amount);
+    }
+    if(Math.abs(lateral)>.65)add(damage.side,side,amount);
+    refreshDamage();
+  }
+  repair();
+  auto.userData={damage,hit,repair,escuderiaId:team,configuracion:{...cfg},ruedasDelanteras,ruedasTraseras,
     radioRueda:radius,setDetail,flapDRS,pilot,details,number};
   return auto;
 }

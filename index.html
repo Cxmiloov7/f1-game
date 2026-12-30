@@ -187,7 +187,7 @@
     {
       "imports": {
         "./monacoTrack.js": "./monacoTrack.js?v=lawn-1",
-        "./autoF1.js": "./autoF1.js?v=grid-2",
+        "./autoF1.js": "./autoF1.js?v=damage-1",
         "./pbr.js": "./pbr.js?v=grid-2",
         "./monacoGeo.js": "./monacoGeo.js?v=hotel-1",
         "./raceAudio.js": "./raceAudio.js?v=grid-2",
@@ -300,7 +300,7 @@
         button.textContent = 'CARGANDO MÓNACO…';
         notice.textContent = 'La carrera comenzará en cuanto termine la carga.';
       };
-      import('./main.js?v=driver-ik-1').then(module => {
+      import('./main.js?v=damage-1').then(module => {
         start = module.startRace;
         if (requested) launch();
       }).catch(failed);
