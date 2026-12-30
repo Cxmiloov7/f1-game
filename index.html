@@ -182,10 +182,37 @@
       .onboard:not(.touchRace) #turboBar {background:#5cf4df}
       .onboard:not(.touchRace) #map {width:min(19vw,210px);bottom:24px}
     }
+    #modes,#tools,.labHeading {display:flex;align-items:center;gap:6px}
+    #modes {padding:4px;border-radius:11px;background:#0b121c;grid-column:1/-1;margin-bottom:12px}
+    #modes button,#tools button,#editAgain {cursor:pointer;border:1px solid #3b5066;background:#202c3b;color:#eef6ff;border-radius:7px;padding:10px;font:bold 13px Arial}
+    #modes button {flex:1;border:0;background:transparent;color:#9eafc2}
+    #modes button[aria-pressed=true] {background:#394960;color:white;box-shadow:inset 0 -3px #ff4055}
+    #tools {flex-wrap:wrap;margin:10px 0}
+    #tools button {font-size:12px;flex:auto}
+    #tools button:disabled {opacity:.42;cursor:default}
+    #tools #closeLoop {background:#ceff40;color:#17210a}
+    #menuPanel.creating {width:min(820px,100%);display:block}
+    #menuPanel.creating>p:first-of-type,#menuPanel.creating #circuitSelect,#menuPanel.creating label[for=circuitSelect]{display:none}
+    #menuPanel.creating>h1 {margin-bottom:12px;font-size:21px}
+    #menuPanel.creating #summary {margin-bottom:12px}
+    #editor {padding:14px;background:#0c131d;border-radius:13px;border:1px solid #344559}
+    #editor p,#editor small {color:#a9bed3;font-size:12px;line-height:1.45;margin:7px 0 10px}
+    .labHeading {justify-content:space-between;flex-wrap:wrap}
+    #editorInfo {color:#ceff40;font:700 12px monospace}
+    #editorInfo.invalid {color:#ff8990}
+    #drawing {position:relative;max-width:min(100%,85vh);margin:auto}
+    #sketch {width:100%;height:auto;touch-action:none;cursor:crosshair;border-radius:8px;outline:1px solid #324158;
+      background:linear-gradient(#6088b422 1px,transparent 1px),linear-gradient(90deg,#6088b422 1px,transparent 1px),#121f30;background-size:5% 8.82%}
+    #blankHint {position:absolute;top:47%;left:0;right:0;text-align:center;color:#92aac3;font-size:14px;pointer-events:none}
+    #editAgain {position:fixed;z-index:7;top:13px;left:50%;transform:translateX(-50%);background:#101924eb}
+    .touchRace #editAgain {top:auto;bottom:6px;font-size:10px;padding:7px}
+    #menuPanel:has(#editor:not([hidden])) #startRace:disabled {cursor:default}
+    @media(max-width:560px){.labHeading{flex-direction:column;align-items:flex-start;min-height:58px}#menuPanel.creating{padding:14px}#menu:has(.creating){padding:8px}#editor{padding:10px}#tools button{padding:10px 6px}}
   </style>
   <script type="importmap">
     {
       "imports": {
+        "./circuitLab.js": "./circuitLab.js?v=lab-1",
         "./monacoTrack.js": "./monacoTrack.js?v=lawn-1",
         "./autoF1.js": "./autoF1.js?v=debris-1",
         "./pbr.js": "./pbr.js?v=grid-2",
@@ -206,7 +233,28 @@
     <div id="menuPanel">
       <h1>Monaco Simulator</h1>
       <p>Juego de carreras 3D inspirado en la Fórmula 1. Proyecto independiente, no oficial.</p>
-      <p>3,337 km · 3 vueltas · 20 pilotos · Vista de cockpit</p>
+      <div id="modes" role="group" aria-label="Modo de juego">
+        <button type="button" id="normalMode" aria-pressed="true">Mónaco</button>
+        <button type="button" id="freeMode" aria-pressed="false">Modo libre</button>
+      </div>
+      <p id="summary">3,337 km · 3 vueltas · 20 pilotos · Vista de cockpit</p>
+      <section id="editor" hidden>
+        <div class="labHeading"><strong>Diseña tu circuito</strong><span id="editorInfo" aria-live="polite"></span></div>
+        <p>Traza la pista con el dedo o el ratón, o toca para poner puntos. Arrástralos para ajustar las curvas.</p>
+        <div id="drawing">
+          <canvas id="sketch" width="900" height="510" aria-label="Dibuja aquí tu circuito"></canvas>
+          <div id="blankHint">Dibuja aquí para empezar</div>
+        </div>
+        <div id="tools">
+          <button type="button" id="closeLoop">Cerrar circuito</button>
+          <button type="button" id="undo">Deshacer</button>
+          <button type="button" id="reverse">Invertir sentido</button>
+          <button type="button" id="sample">Ejemplo</button>
+          <button type="button" id="clearTrack">Borrar</button>
+        </div>
+        <small>La marca verde indica la salida y el sentido de carrera. Toca el primer punto para cerrar el trazado.</small>
+      </section>
+
       <label for="teamSelect">ESCUDERÍA</label>
       <select id="teamSelect">
         <option value="ferrari">Scuderia Ferrari</option>
@@ -228,6 +276,7 @@
       <label for="circuitSelect">CIRCUITO</label>
       <select id="circuitSelect">
         <option value="Monaco" selected>Mónaco — Circuit de Monaco</option>
+        <option value="Propio" hidden>Mi circuito</option>
       </select>
       <label id="touchOption"><input type="checkbox" id="touchMode"> MODO CELULAR · BOTONES TÁCTILES</label>
       <p id="touchNote">Gira con las flechas y mantén GAS para acelerar. Mantén FRENO para ir en reversa al detenerte. Toca DRS para activarlo. Para ver más pista, gira el celular en horizontal.</p>
@@ -236,6 +285,7 @@
       <span id="loadStatus" role="status"></span>
     </div>
   </section>
+  <button type="button" id="editAgain" hidden>EDITAR PISTA</button>
   <div id="touchControls" role="group" aria-label="Controles de conducción">
     <div id="touchTools">
       <button type="button" id="cameraButton" aria-label="Cambiar cámara">CÁMARA</button>
@@ -273,7 +323,7 @@
       const touch = document.getElementById('touchMode');
       touch.checked = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
       let requested = false;
-      let start;
+      let prepare;
       function failed(error) {
         console.error('No se pudo iniciar la carrera', error);
         document.getElementById('menu').style.display = 'grid';
@@ -286,24 +336,25 @@
         button.textContent = 'REINTENTAR';
         button.onclick = () => location.reload();
       }
-      function launch() {
-        button.disabled = true;
-        notice.textContent = '';
-        button.textContent = 'PREPARANDO LA PARRILLA…';
-        try { start(); } catch (error) { failed(error); }
-      }
-      button.onclick = () => {
-        if (requested) return;
-        requested = true;
-        if (start) return launch();
-        button.disabled = true;
-        button.textContent = 'CARGANDO MÓNACO…';
-        notice.textContent = 'La carrera comenzará en cuanto termine la carga.';
-      };
-      import('./main.js?v=debris-1').then(module => {
-        start = module.startRace;
-        if (requested) launch();
+      button.disabled=true;
+      import('./circuitLab.js').then(({setupEditor})=>{
+        prepare=setupEditor();
       }).catch(failed);
+      button.onclick=async()=>{
+        if(requested||!prepare||!prepare())return;
+        requested=true;
+        button.disabled=true;
+        button.textContent='PREPARANDO LA PARRILLA…';
+        notice.textContent='Cargando el circuito y los monoplazas…';
+        document.getElementById('menuPanel').inert=true;
+        try{
+          const game=await import('./main.js?v=lab-1');
+          game.startRace();
+        }catch(error){
+          document.getElementById('menuPanel').inert=false;
+          failed(error);
+        }
+      };
     })();
   </script>
 

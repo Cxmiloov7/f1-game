@@ -1,7 +1,7 @@
 import { createRaceAudio } from './raceAudio.js';
 import * as THREE from 'three';
 import { crearAutoF1 } from './autoF1.js';
-import { createMonacoTrack } from './monacoTrack.js';
+import { design, buildCircuit } from './circuitLab.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -554,7 +554,8 @@ ground.receiveShadow = true;
 scene.add(ground);
 
 // CIRCUITO MODULAR DE MÓNACO.
-const monacoTrack = createMonacoTrack(scene,sunAxis);
+const monacoTrack = design ? buildCircuit(scene,asphaltTexture,grassTexture)
+  : (await import('./monacoTrack.js')).createMonacoTrack(scene,sunAxis);
 const curve = monacoTrack.curve;
 // Desfase entre el centro de la spline y la cara superior del asfalto.
 const TRACK_SURFACE_OFFSET = 0.185;
@@ -849,7 +850,12 @@ export function startRace() {
   startAudio();
   const selectedTeam = teamSelect.value;
   const selectedDriver = driverSelect.value;
-  const selectedCircuit = circuitSelect.value;
+  const selectedCircuit = design?'Mi circuito':circuitSelect.value;
+  if(design){
+    const edit=document.querySelector('#editAgain');
+    edit.hidden=false;
+    edit.onclick=()=>{location.hash='editor';location.reload();};
+  }
 
   scene.remove(car);
   car = playerCar(selectedTeam,selectedDriver);
@@ -969,12 +975,12 @@ const raceInfo = document.querySelector('#raceInfo');
 const laps = 3;
 const map = document.querySelector('#map').getContext('2d');
 const path = new Path2D();
-const project = p => [190 + .23*(p.x+110) - .23*(p.z-295), 110 + .23*(p.x+110) + .23*(p.z-295)];
+const project = monacoTrack.project ?? (p => [190 + .23*(p.x+110) - .23*(p.z-295), 110 + .23*(p.x+110) + .23*(p.z-295)]);
 for(const p of curve.getSpacedPoints(800)) path.lineTo(...project(p));
 const seaMap=new Path2D(), pitMap=new Path2D();
-for(const p of monacoTrack.shore) seaMap.lineTo(...project({x:p.x,z:p.y}));
+for(const p of monacoTrack.shore??[]) seaMap.lineTo(...project({x:p.x,z:p.y}));
 seaMap.closePath();
-for(const p of monacoTrack.pit.getSpacedPoints(100)) pitMap.lineTo(...project(p));
+for(const p of monacoTrack.pit?.getSpacedPoints(100)??[]) pitMap.lineTo(...project(p));
 function drawMap(){
   map.clearRect(0,0,400,200);
   map.fillStyle='#14506a'; map.fill(seaMap);
@@ -1244,13 +1250,14 @@ function applyTrackOrientation(auto, t, yaw, bank = 0) {
 }
 
 // Velocidades de referencia a partir de la curvatura, con frenada anticipada.
-const paceTable = Array.from({length:3337},(_,m)=>{
-  const angle = curve.getTangentAt((m+3331)%3337/3337).angleTo(curve.getTangentAt((m+6)%3337/3337));
+const paceCount=Math.round(lengthM);
+const paceTable = Array.from({length:paceCount},(_,m)=>{
+  const angle = curve.getTangentAt((m+paceCount-6)%paceCount/paceCount).angleTo(curve.getTangentAt((m+6)%paceCount/paceCount));
   return Math.min(72,Math.sqrt(12*21/Math.max(.001,angle)));
 });
-for(let i=6673;i>=0;i--){
-  const k=i%3337;
-  paceTable[k]=Math.min(paceTable[k],Math.sqrt(paceTable[(k+1)%3337]**2+44));
+for(let i=2*paceCount-1;i>=0;i--){
+  const k=i%paceCount;
+  paceTable[k]=Math.min(paceTable[k],Math.sqrt(paceTable[(k+1)%paceCount]**2+44));
 }
 
 // Velocidad longitudinal y deslizamiento lateral en ejes del coche.
@@ -1442,7 +1449,7 @@ function updateStep(dt, renderFrame) {
   // Los 19 rivales recorren la pista y animan sus neumáticos.
   for (const [index,rival] of rivalesIA.entries()) {
     const wear=rival.auto.userData.damage;
-    const target = paceTable[Math.floor((rival.meters % 3337 + 3337) % 3337)] * rival.pace * (1-.09*wear.understeer-.10*wear.suspension-.12*wear.rear);
+    const target = paceTable[Math.floor(((rival.meters/lengthM)%1+1)%1*paceCount)] * rival.pace * (1-.09*wear.understeer-.10*wear.suspension-.12*wear.rear);
     rival.velocidad = wear.missing ? Math.max(0,rival.velocidad-14*dt) : Math.min(target,rival.velocidad + 9*dt);
     const leader = rivalesIA[index-2];
     let clearance = leader ? leader.meters-rival.meters-7 : Infinity;
