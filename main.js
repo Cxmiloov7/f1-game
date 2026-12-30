@@ -778,8 +778,8 @@ function playerCar(team,driver=1) {
 let car = playerCar('ferrari');
 scene.add(car);
 
-// Parrilla de 20 coches: el jugador y 19 pilotos de IA.
-const equiposIA = [
+const solo = design?.solo === true;
+const equiposIA = solo ? [] : [
   'ferrari',
   'redbull', 'redbull',
   'mercedes', 'mercedes',
@@ -1206,8 +1206,9 @@ function resetCar() {
   car.userData.repair();
   drsButton.disabled=false;
   car.userData.bankAngle = 0;
-  Object.assign(state,{yaw:place(car,-144,2.4), speed:0, slip:0, steer:0, turbo:100, meters:-144,
-    lastT:1-144/lengthM, lap:0, time:0, best:Infinity, finished:false, running:false});
+  const gridStart=solo?-10:-144;
+  Object.assign(state,{yaw:place(car,gridStart,solo?-2.4:2.4), speed:0, slip:0, steer:0, turbo:100, meters:gridStart,
+    lastT:1+gridStart/lengthM, lap:0, time:0, best:Infinity, finished:false, running:false});
   rivalesIA.forEach((r,i)=>{
     r.meters = -14*(1+Math.floor(i/2)) + (i%2 ? -4 : 4);
     r.velocidad=0;
@@ -1503,7 +1504,7 @@ function updateStep(dt, renderFrame) {
   dashBoost.textContent=damage.drsLocked?'DRS OFF':(turboActive?'DRS ON ':'DRS ')+Math.round(state.turbo)+'%';
   const rank = 1 + rivalesIA.filter(r=>r.meters > state.meters).length;
   const label = state.finished ? 'META' : state.lap ? 'VUELTA '+state.lap+' / '+laps : 'SALIDA';
-  const raceLabel=touchMode.checked
+  const raceLabel=solo ? 'SOLO · '+label+' · ' : touchMode.checked
     ? 'P'+rank+'/20 · '+(state.lap&&!state.finished?'V'+state.lap+'/'+laps:label)+' · '
     : 'P'+rank+' / 20    '+label+'    ';
   raceInfo.textContent=raceLabel+formatTime(state.time)+

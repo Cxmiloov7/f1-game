@@ -182,11 +182,11 @@
       .onboard:not(.touchRace) #turboBar {background:#5cf4df}
       .onboard:not(.touchRace) #map {width:min(19vw,210px);bottom:24px}
     }
-    #modes,#tools,.labHeading {display:flex;align-items:center;gap:6px}
-    #modes {padding:4px;border-radius:11px;background:#0b121c;grid-column:1/-1;margin-bottom:12px}
-    #modes button,#tools button,#editAgain {cursor:pointer;border:1px solid #3b5066;background:#202c3b;color:#eef6ff;border-radius:7px;padding:10px;font:bold 13px Arial}
-    #modes button {flex:1;border:0;background:transparent;color:#9eafc2}
-    #modes button[aria-pressed=true] {background:#394960;color:white;box-shadow:inset 0 -3px #ff4055}
+    :is(#modes,#opponents),#tools,.labHeading {display:flex;align-items:center;gap:6px}
+    :is(#modes,#opponents) {padding:4px;border-radius:11px;background:#0b121c;grid-column:1/-1;margin-bottom:12px}
+    :is(#modes,#opponents) button,#tools button,#editAgain {cursor:pointer;border:1px solid #3b5066;background:#202c3b;color:#eef6ff;border-radius:7px;padding:10px;font:bold 13px Arial}
+    :is(#modes,#opponents) button {flex:1;border:0;background:transparent;color:#9eafc2}
+    :is(#modes,#opponents) button[aria-pressed=true] {background:#394960;color:white;box-shadow:inset 0 -3px #ff4055}
     #tools {flex-wrap:wrap;margin:10px 0}
     #tools button {font-size:12px;flex:auto}
     #tools button:disabled {opacity:.42;cursor:default}
@@ -212,7 +212,7 @@
   <script type="importmap">
     {
       "imports": {
-        "./circuitLab.js": "./circuitLab.js?v=lab-1",
+        "./circuitLab.js": "./circuitLab.js?v=grid-2",
         "./monacoTrack.js": "./monacoTrack.js?v=lawn-1",
         "./autoF1.js": "./autoF1.js?v=debris-1",
         "./pbr.js": "./pbr.js?v=grid-2",
@@ -239,6 +239,10 @@
       </div>
       <p id="summary">3,337 km · 3 vueltas · 20 pilotos · Vista de cockpit</p>
       <section id="editor" hidden>
+        <div id="opponents" role="group" aria-label="Rivales en modo libre">
+          <button type="button" id="withAI" aria-pressed="true">Con IA</button>
+          <button type="button" id="solo" aria-pressed="false">Solo</button>
+        </div>
         <div class="labHeading"><strong>Diseña tu circuito</strong><span id="editorInfo" aria-live="polite"></span></div>
         <p>Traza la pista con el dedo o el ratón, o toca para poner puntos. Arrástralos para ajustar las curvas.</p>
         <div id="drawing">
@@ -348,7 +352,7 @@
         notice.textContent='Cargando el circuito y los monoplazas…';
         document.getElementById('menuPanel').inert=true;
         try{
-          const game=await import('./main.js?v=lab-1');
+          const game=await import('./main.js?v=grid-2');
           game.startRace();
         }catch(error){
           document.getElementById('menuPanel').inert=false;

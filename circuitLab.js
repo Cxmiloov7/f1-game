@@ -50,6 +50,15 @@ export function setupEditor(){
   const start=el('startRace'),info=el('editorInfo'),summary=el('summary');
   const history=[];
   let points=[],closed=false,active=false,drag=null,result=null;
+  let solo=false;
+  try{solo=localStorage.getItem('monaco.solo')==='1';}catch{}
+  function chooseSolo(value){
+    solo=value;
+    try{localStorage.setItem('monaco.solo',solo?'1':'0');}catch{}
+    refresh();
+  }
+  el('withAI').onclick=()=>chooseSolo(false);
+  el('solo').onclick=()=>chooseSolo(true);
   const original=summary.textContent;
   const example=[[172,395],[74,273],[173,100],[419,84],[505,212],[704,64],[829,167],[704,311],[780,409],[526,431],[405,330]];
   const snapshot=()=>JSON.stringify({points,closed});
@@ -104,7 +113,9 @@ export function setupEditor(){
     const km=result?.curve?(result.length/1000).toFixed(2).replace('.',',')+' km':'';
     info.textContent=result?.error??(closed?km+' · Listo para correr':points.length+' puntos · '+(points.length<4?'Mínimo 4':'Cierra el circuito'));
     info.classList.toggle('invalid',!!result?.error);
-    summary.textContent=active?'Diseña una pista y compite contra otros 19 pilotos.':original;
+    el('withAI').setAttribute('aria-pressed',String(!solo));
+    el('solo').setAttribute('aria-pressed',String(solo));
+    summary.textContent=active?(solo?'3 vueltas · Solo contra el reloj':'3 vueltas · 19 rivales de IA'):original;
     draw();
     try{localStorage.setItem(storageKey,snapshot());}catch{}
   }
@@ -156,7 +167,7 @@ export function setupEditor(){
     drag=null;refresh();
   };
   mode(location.hash==='#editor');
-  return ()=>{design=active?result:null;return !active||!!design?.curve;};
+  return ()=>{design=active&&result?.curve?{...result,solo}:null;return !active||!!design?.curve;};
 }
 
 // Pista plana con una misma línea central para geometría, colisiones e IA.
